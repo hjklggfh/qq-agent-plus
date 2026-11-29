@@ -1893,8 +1893,8 @@ export class Orchestrator {
       return all.length ? all[all.length - 1].ts : Date.now();
     })();
 
-    // 表情包总开关：关掉时连动作类工具带清单一起摘（见下方 toolDefs 过滤，2026-10-02 用户反馈）
-    const stickerEnabled = cfg.sticker?.enabled !== false && !trpgNarrator;
+    // 表情包总开关：关掉、跑团主持或主动私信（只开放 send_message/finish）时，连动作类工具带清单一起摘（2026-10-02 / 2026-11-29）
+    const stickerEnabled = cfg.sticker?.enabled !== false && !trpgNarrator && !privateProactive;
     // 表情库快照（提示词用）
     let stickerEntries = [];
     if (stickerEnabled) {
@@ -2086,7 +2086,8 @@ export class Orchestrator {
       identityPilotAvailable: identityAvailable,
       friendProposalAvailable,
       stickerEntries,
-      trpgNarrator
+      trpgNarrator,
+      privateProactive
     });
     const promptPrefixHash = crypto.createHash('sha256')
       .update(String(routedProvider || ''))

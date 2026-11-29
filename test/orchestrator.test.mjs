@@ -912,6 +912,41 @@ describe('Orchestrator', () => {
       wakeNote: '【系统提醒】只发一条私信。' });
     assert.deepEqual(sends, [{ chatKey: 'private:12345', messages: ['最近怎么样？'] }]);
     assert.deepEqual(bodies[0].tools.map((tool) => tool.function.name).sort(), ['finish', 'send_message']);
+    const sysPrompt = bodies[0].messages.find((m) => m.role === 'system')?.content || '';
+    assert.ok(!sysPrompt.includes('【可用表情包】'), '主动私信不应注入可用表情包清单');
+    assert.ok(!sysPrompt.includes('【玩法与工具箱】'), '主动私信不应注入已摘除工具的玩法段');
+    assert.ok(sysPrompt.includes('本轮为主动私信，仅提供 send_message 与 finish 两个工具'), '主动私信应明确声明工具边界');
+  });
+
+  it('private proactive suppresses sticker catalog and sticker sync even when stickers are enabled', async (t) => {
+    let stickerSyncCalls = 0;
+    const stickers = {
+      sync: async () => {
+        stickerSyncCalls += 1;
+        return {
+          entries: [{ id: 'st-1', localNote: '可爱猫猫', desc: '', tags: ['卖萌'], url: 'https://example.com/1.png' }]
+        };
+      },
+      list: async () => ({ stickers: [] })
+    };
+    const { cfg, runner, store } = fixture(t, { stickers });
+    cfg.allow.private = ['12345'];
+    cfg.privateProactive.enabled = true;
+    cfg.sticker.enabled = true;
+    setRuntimeConfig(cfg);
+    store.appendIncoming('private:12345', { mid: 'dm-2', text: '在吗', senderId: '12345', senderName: 'friend' });
+    store.markAllRead('private:12345');
+    const bodies = [];
+    globalThis.fetch = async (_url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return Response.json({ choices: [{ message: { content: 'done' } }], usage: { total_tokens: 10 } });
+    };
+    await runner.wake('private:12345', { proactive: true, privateProactive: true, wakeNote: '【系统提醒】主动私信。' });
+    assert.equal(stickerSyncCalls, 0, '主动私信不应拉取表情库');
+    assert.deepEqual(bodies[0].tools.map((tool) => tool.function.name).sort(), ['finish', 'send_message']);
+    const sysPrompt = bodies[0].messages.find((m) => m.role === 'system')?.content || '';
+    assert.ok(!sysPrompt.includes('可爱猫猫'), '主动私信系统提示不应带入表情包条目');
+    assert.ok(!sysPrompt.includes('send_sticker="发表情"'), '主动私信不应在工具协议中引导 send_sticker');
   });
 
   it('removes the sticker tools when the sticker switch is off (2026-10-02 用户反馈)', async (t) => {

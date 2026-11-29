@@ -588,3 +588,29 @@ test('send_message 拦截模型照抄历史留档的伪表情包占位文本并�
   }
   assert.equal(sentBatches.length, 2);
 });
+
+test('findSticker：模型繁简混写且带标签后缀时走繁转简兜底命中（2026-11-29 线上回归）', () => {
+  const base = (id, localNote, tags = []) => ({ id, desc: '', localNote, tags, url: `https://example.com/${id}.png` });
+  const entries = [
+    base('elysia_1', '爱莉希雅Q版拿枪指着人，配字"爱莉可不喜欢哦"', ['玩笑威胁', '怼人', '崩铁']),
+    base('other_1', '流萤Q版大眼卖萌', ['卖萌'])
+  ];
+  assert.equal(
+    findSticker(entries, '愛莉希雅Q版拿枪指着人，配字"爱莉可不喜欢哦" [玩笑威胁/怼人/崩铁]')?.id,
+    'elysia_1',
+    '繁体字「愛」搭配标签后缀应能命中简体备注'
+  );
+  assert.equal(
+    findSticker([base('trad_1', '開門大吉', [])], '开门大吉')?.id,
+    'trad_1',
+    '库内为繁体、查询为简体时同样可命中'
+  );
+  assert.equal(
+    findSticker([
+      base('dup_1', '爱莉希雅举枪', []),
+      base('dup_2', '愛莉希雅舉槍', [])
+    ], '爱莉希雅举枪')?.id,
+    'dup_1',
+    '原文精确命中优先于繁简兜底，不因繁简重名误杀精确匹配'
+  );
+});

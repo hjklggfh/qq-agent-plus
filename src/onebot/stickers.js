@@ -7,6 +7,37 @@ import { sanitizeUserText } from '../core/util.js';
 
 const STICKER_FILE = path.join(DATA_DIR, 'stickers.json');
 
+// 繁→简归一化：模型偶发输出繁体字（如「愛莉希雅」对库内「爱莉希雅」）导致备注失配；
+// 优先复用 opencc-js，缺包时退回轻量高频字表，避免纯查找函数受依赖影响。
+let openccToSimplified = null;
+try {
+  const OpenCC = await import('opencc-js');
+  const factory = OpenCC.Converter || OpenCC.default?.Converter;
+  if (factory) openccToSimplified = factory({ from: 'tw', to: 'cn' });
+} catch { /* 退回内置高频字表 */ }
+
+const FALLBACK_TRAD_TO_SIMP = new Map(Object.entries({
+  '愛':'爱','這':'这','個':'个','們':'们','來':'来','發':'发','後':'后','過':'过','點':'点','時':'时','間':'间','長':'长',
+  '開':'开','關':'关','門':'门','風':'风','雲':'云','電':'电','腦':'脑','夢':'梦','壞':'坏','說':'说','從':'从','將':'将',
+  '對':'对','於':'于','無':'无','萬':'万','號':'号','臺':'台','裏':'里','貓':'猫','鳥':'鸟','龍':'龙','劍':'剑','戰':'战',
+  '勝':'胜','敗':'败','強':'强','經':'经','線':'线','網':'网','區':'区','頁':'页','會':'会','讓':'让','實':'实','現':'现',
+  '應':'应','該':'该','種':'种','樣':'样','頭':'头','見':'见','聽':'听','讀':'读','寫':'写','舊':'旧','簡':'简','單':'单',
+  '處':'处','係':'系','還':'还','沒':'没','帶':'带','絕':'绝','極':'极','視':'视','覺':'觉','氣':'气','陰':'阴','陽':'阳',
+  '兒':'儿','兩':'两','內':'内','廣':'广','東':'东','滿':'满','給':'给','華':'华','黃':'黄','聖':'圣','機':'机','類':'类',
+  '難':'难','親':'亲','遠':'远','響':'响','繪':'绘','買':'买','賣':'卖','顯':'显','標':'标','題':'题','記':'记','錄':'录',
+  '總':'总','結':'结','預':'预','備':'备','運':'运','動':'动','際':'际','稱':'称','續':'续','斷':'断','業':'业','創':'创',
+  '漢':'汉','測':'测','試':'试','繁':'繁','畫':'画','圖':'图','書':'书','學':'学','語':'语','歡':'欢','樂':'乐','驚':'惊','嚇':'吓','臉':'脸','槍':'枪','懟':'怼'
+}));
+
+function toSimplifiedText(value) {
+  const text = String(value ?? '');
+  if (!text) return '';
+  if (openccToSimplified) {
+    try { return openccToSimplified(text); } catch { /* 退回小表 */ }
+  }
+  return [...text].map((ch) => FALLBACK_TRAD_TO_SIMP.get(ch) || ch).join('');
+}
+
 export function nowIso() {
   return new Date().toISOString();
 }
@@ -156,6 +187,52 @@ function stripDisplayForms(text) {
   return forms;
 }
 
+function matchStickerByForms(visible, raw, normalize = (value) => String(value || '').trim().toLowerCase()) {
+  const forms = stripDisplayForms(raw);
+  for (const form of forms) {
+    const label = normalize(form);
+    if (!label) continue;
+    // ① 备注精确相等
+    const exact = visible.filter((entry) =>
+      [entry.desc, entry.localNote].some((value) => normalize(value) === label));
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) continue;   // 同级重名：换一种形态再试，仍不行就 null（宁缺勿错）
+    if (label.length < 2) continue;
+    // ①.5 备注以查询开头（只取前缀唯一命中，避免其他图备注中夹带该词导致主图被误判重名）
+    const noteStartsWith = visible.filter((entry) =>
+      [entry.desc, entry.localNote].some((value) => {
+        const text = normalize(value);
+        return text.length > 0 && text.startsWith(label);
+      }));
+    if (noteStartsWith.length === 1) return noteStartsWith[0];
+    if (noteStartsWith.length > 1) continue;
+    // ② 备注包含查询（"只记得半句"）
+    const noteHasQuery = visible.filter((entry) =>
+      [entry.desc, entry.localNote].some((value) => {
+        const text = normalize(value);
+        return text.length > 0 && text.includes(label);
+      }));
+    if (noteHasQuery.length === 1) return noteHasQuery[0];
+    if (noteHasQuery.length > 1) continue;
+    // ③ 查询包含备注（模型附带了多余的字，但不要短备注吞掉长查询：本级只认"备注被查询包住"）
+    const queryHasNote = visible.filter((entry) =>
+      [entry.desc, entry.localNote].some((value) => {
+        const text = normalize(value);
+        return text.length >= 2 && label.includes(text);
+      }));
+    if (queryHasNote.length === 1) return queryHasNote[0];
+    if (queryHasNote.length > 1) continue;
+    // ④ 标签（最弱一级，仅在前面都没命中时才用）
+    const tagHit = visible.filter((entry) =>
+      (Array.isArray(entry.tags) ? entry.tags : []).some((value) => {
+        const text = normalize(value);
+        return text.length > 0 && (text.includes(label) || label.includes(text));
+      }));
+    if (tagHit.length === 1) return tagHit[0];
+  }
+  return null;
+}
+
 export function findSticker(entries, ref) {
   const raw = String(ref ?? '').trim();
   if (!raw) return null;
@@ -186,49 +263,20 @@ export function findSticker(entries, ref) {
   // 分级匹配（Issue #17）：备注命中优先于标签，且只在"同一级内"要求唯一。
   // 旧实现把 tags 与备注同池、双向包含，短标签擦边会把真正的备注命中一起否决 → 明明库里有却报找不到。
   // 形态阶梯由长到短地试：先按原文，再逐段剥掉展示性后缀（整行粘贴时靠这一步还原备注名）。
-  const forms = stripDisplayForms(raw);
-  for (const form of forms) {
-    const label = form.toLowerCase();
-    // ① 备注精确相等
-    const exact = visible.filter((entry) =>
-      [entry.desc, entry.localNote].some((value) =>
-        String(value || '').trim().toLowerCase() === label));
-    if (exact.length === 1) return exact[0];
-    if (exact.length > 1) continue;   // 同级重名：换一种形态再试，仍不行就 null（宁缺勿错）
-    if (label.length < 2) continue;
-    // ①.5 备注以查询开头（只取前缀唯一命中，避免其他图备注中夹带该词导致主图被误判重名）
-    const noteStartsWith = visible.filter((entry) =>
-      [entry.desc, entry.localNote].some((value) => {
-        const text = String(value || '').trim().toLowerCase();
-        return text.length > 0 && text.startsWith(label);
-      }));
-    if (noteStartsWith.length === 1) return noteStartsWith[0];
-    if (noteStartsWith.length > 1) continue;
-    // ② 备注包含查询（"只记得半句"）
-    const noteHasQuery = visible.filter((entry) =>
-      [entry.desc, entry.localNote].some((value) => {
-        const text = String(value || '').trim().toLowerCase();
-        return text.length > 0 && text.includes(label);
-      }));
-    if (noteHasQuery.length === 1) return noteHasQuery[0];
-    if (noteHasQuery.length > 1) continue;
-    // ③ 查询包含备注（模型附带了多余的字，但不要短备注吞掉长查询：本级只认"备注被查询包住"）
-    const queryHasNote = visible.filter((entry) =>
-      [entry.desc, entry.localNote].some((value) => {
-        const text = String(value || '').trim().toLowerCase();
-        return text.length >= 2 && label.includes(text);
-      }));
-    if (queryHasNote.length === 1) return queryHasNote[0];
-    if (queryHasNote.length > 1) continue;
-    // ④ 标签（最弱一级，仅在前面都没命中时才用）
-    const tagHit = visible.filter((entry) =>
-      (Array.isArray(entry.tags) ? entry.tags : []).some((value) => {
-        const text = String(value || '').trim().toLowerCase();
-        return text.length > 0 && (text.includes(label) || label.includes(text));
-      }));
-    if (tagHit.length === 1) return tagHit[0];
-  }
-  return null;
+  const matched = matchStickerByForms(visible, raw);
+  if (matched) return matched;
+  // 兜底：繁转简后再查一轮（解决模型把备注里某字写成繁体导致失配，例如 愛莉希雅 vs 爱莉希雅）
+  const simplifiedNormalize = (value) => toSimplifiedText(String(value || '').trim()).toLowerCase();
+  const rawSimplified = simplifiedNormalize(raw);
+  const anyDiff = rawSimplified !== raw.toLowerCase()
+    || visible.some((entry) =>
+      [entry.desc, entry.localNote, ...(Array.isArray(entry.tags) ? entry.tags : [])]
+        .some((v) => {
+          const s = String(v || '').trim();
+          return s && simplifiedNormalize(s) !== s.toLowerCase();
+        }));
+  if (!anyDiff) return null;
+  return matchStickerByForms(visible, raw, simplifiedNormalize);
 }
 
 export function formatStickerList(entries, query = '', limit = 48) {

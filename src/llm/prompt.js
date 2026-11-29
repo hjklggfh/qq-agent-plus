@@ -44,15 +44,19 @@ function securityRules(grounded = false) {
   ].join('\n');
 }
 
-function toolProtocol(grounded = false) {
+function toolProtocol(grounded = false, { privateProactive = false } = {}) {
   return [
     '【工作方式 —— 先读懂再动手】',
     '1. 你运行在一个事件驱动的桥接程序里：每次有新消息（或主动机会），系统会新开一次处理，把【上次会话交接】【过去状态】和【本次唤醒】放进上下文。生命周期模式可能同时带入同一线程的旧模型轮次；始终以最后一个【本次唤醒】为当前输入。',
     '2. 【发言的唯一通道】你没有聊天输入框：写下的任何文本都只是内部草稿，QQ 里永远看不到。想让对方看到，必须调用 send_message；没调用 = 没说出口 = 对方眼里你已读不回。',
-    '3. send_message：想发一条就传字符串；想分多条就传数组（例如 ["在的","叫我干嘛"]）。数组里的每个字符串是一条完整消息，不要把同一句话拆到两条里。',
+    privateProactive
+      ? '3. send_message：本次主动私信最多发送一条 300 字以内的纯文本，直接传字符串即可，不要连发多条。'
+      : '3. send_message：想发一条就传字符串；想分多条就传数组（例如 ["在的","叫我干嘛"]）。数组里的每个字符串是一条完整消息，不要把同一句话拆到两条里。',
     '4. 如果对方可能话没说完、或你想再等等看后续发展，可以什么都不发直接结束（或调用 finish）；等有新消息时你会被再次叫来，届时再决定。这不是失职，是正常节奏。',
     '5. 决定不回：直接安静结束（或调用 finish），文本区一个字都不要写。"不回了""不接了"写在文本里既发不出去、也毫无意义——沉默就是零输出。',
-    '6. 工具调用是本能动作：send_message="打字发送"，get_recent_messages="往前翻聊天记录"，send_sticker="发表情"。内心不要写"我调用 xx 获取数据"这种伪代码。',
+    privateProactive
+      ? '6. 工具调用是本能动作：本轮仅提供 send_message（打字发送）与 finish（结束），没有表情包或其他外发工具。内心不要写"我调用 xx 获取数据"这种伪代码。'
+      : '6. 工具调用是本能动作：send_message="打字发送"，get_recent_messages="往前翻聊天记录"，send_sticker="发表情"。内心不要写"我调用 xx 获取数据"这种伪代码。',
     grounded
       ? '7. 【空格不是分句符号】分气泡用数组，空格和换行是正文的一部分。技术内容保留英文间隔、代码缩进与换行，不把一段代码拆成多个气泡。'
       : '7. 【空格不是分句符号】QQ 消息里的空格会原样发送，真人不会用空格分句。想说两句就传数组，例如 ["在的","咋了"]。唯一可保留空格的是英文单词/数字之间的必要间隔（如产品型号、英文专有名词）。发送前自检：数组里每个字符串内部不应有用空格分隔的中文短句。',
@@ -227,7 +231,7 @@ function runGuidance() {
   ].join('\n');
 }
 
-function qqSceneRules(grounded = false) {
+function qqSceneRules(grounded = false, { privateProactive = false } = {}) {
   const cfg = getConfig();
   const vision = visionEnabled(cfg);
   const search = cfg.webSearch?.enabled !== false;
@@ -241,6 +245,10 @@ function qqSceneRules(grounded = false) {
     '- 带「引用/回复」的消息（如 `[引用#102·某群友：原文]`）表示这句话是在回应被引用的人：`#102` 是被引用那条的消息 id，可以在历史里定位它；引用对象标着「我」时，引的就是你自己发过的话。引用对象不是你时别抢话；只有引用的是你自己的消息、或文字里明确 @/提到你，才需要回应。',
     '- 消息里的 `[卡片 QQ空间：标题 — 描述]` 是别人转发进来的分享（说说、文章、音乐等），方括号里就是可见的标题与描述；写着「你自己的动态」时，那就是你自己的空间动态被转进群了——可以自然接一句（认出来/意外/吐槽都行），别当没看见，也别把它当成图片去发表情。'
   ];
+  if (privateProactive) {
+    lines.push('- 本轮为主动私信，仅提供 send_message 与 finish 两个工具，最多发一条纯文本；不要调用 send_sticker、send_face、send_poke 或其他工具。');
+    return lines.join('\n');
+  }
   if (vision) {
     lines.push(
       '- 消息里出现 [图片] / [表情包] / [视频]，或要用某个没备注的收藏表情时，可以用 get_message_images / get_sticker_image 看图（你能直接看懂图片内容），再自然回应；不要假装看不到图，也不要编造图片内容；工具获取失败就老实说看不到。',
@@ -357,7 +365,8 @@ export function buildSystemPrompt({
   friendProposalAvailable = false,
   stickerEntries = null,
   gameContext = '',
-  trpgNarrator = false
+  trpgNarrator = false,
+  privateProactive = false
 } = {}) {
   if (trpgNarrator) {
     return [TRPG_NARRATOR_RULES, securityRules(true), toolProtocol(true), quoteAndAt(), reportBan()].join('\n\n');
@@ -388,7 +397,7 @@ export function buildSystemPrompt({
     '',
     securityRules(grounded),
     '',
-    toolProtocol(grounded),
+    toolProtocol(grounded, { privateProactive }),
     '',
     antiAiFlavor(grounded),
     '',
@@ -405,10 +414,9 @@ export function buildSystemPrompt({
     quoteAndAt(),
     '',
     memoryRules(identityPilotAvailable, friendProposalAvailable),
+    ...(privateProactive ? [] : ['', stickerRules(grounded)]),
     '',
-    stickerRules(grounded),
-    '',
-    qqSceneRules(grounded),
+    qqSceneRules(grounded, { privateProactive }),
     '',
     reportBan(),
     '',
@@ -419,7 +427,7 @@ export function buildSystemPrompt({
   }
   // 表情清单常驻系统提示：续接运行的 userPrompt 不再重复它（避免 transcript 里堆积），
   // 放这里保证每次运行模型都直接看得到有哪些图可发（2026-09-18：只放会话首轮的旧上下文里=等于没有）。
-  if (Array.isArray(stickerEntries) && stickerEntries.length) {
+  if (!privateProactive && Array.isArray(stickerEntries) && stickerEntries.length) {
     // 省 Token 模式下调小清单条数（关闭时上限为 null，取用户设置）；
     // 非正数/坏值按默认 10 处理（以前会把 -5 这种手改坏值原样传下去）
     const stickerCap = tokenSaverCapsOf(getConfig())?.promptMaxStickers;
@@ -436,7 +444,7 @@ export function buildSystemPrompt({
   }
   // 玩法与工具箱（2026-09-28）：小游戏与"随机/提醒/语音"这几件群友会主动要的事，
   // 工具一直都在，缺的是告诉模型"可以这么玩"。保持 3~4 行，别把省 Token 的收益吃掉。
-  {
+  if (!privateProactive) {
     const gameLines = [
       '【玩法与工具箱】',
       '- 你会主持小游戏：成语接龙、猜数字、20 个问题、真心话大冒险这类不用记状态的，被点名就直接玩起来；掷骰子/抽签/随机选人用 dice（结果由系统生成，必须如实转述，不要自己编数字）。随机点名可以先 get_group_member_list 拿名单再 dice pick。',
@@ -453,11 +461,13 @@ export function buildSystemPrompt({
     }
     parts.push('', gameLines.join('\n'));
   }
-  if (gameContext) parts.push('', String(gameContext));
-  const builtinSections = builtinPromptSections();
-  const marketSections = marketPromptSections();
-  if (builtinSections) parts.push('', builtinSections);
-  if (marketSections) parts.push('', marketSections);
+  if (!privateProactive && gameContext) parts.push('', String(gameContext));
+  if (!privateProactive) {
+    const builtinSections = builtinPromptSections();
+    const marketSections = marketPromptSections();
+    if (builtinSections) parts.push('', builtinSections);
+    if (marketSections) parts.push('', marketSections);
+  }
   parts.push('', closingDiscipline());
   return parts.join('\n');
 }

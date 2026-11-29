@@ -207,7 +207,7 @@ export class PrivateProactive {
       state.friends[item.key] = { ...previousFriend, pending: true, lastAt: this.now(), lastIncomingId: incomingId };
       state.dayCount += 1;
       saveState(this.stateFile, state);
-      const note = '【系统提醒】这是私聊主动开口机会。结合真实聊天历史判断现在是否适合关心对方。合适才自然地说一句，不合适就保持安静。不要追问未回复的主动消息。'
+      const note = '【系统提醒】这是私聊主动开口机会。结合真实聊天历史判断现在是否适合关心对方。合适才自然地说一句，不合适就保持安静。不要追问未回复的主动消息。本轮仅可用 send_message 发一条 300 字以内的纯文本（不要发表情包或调用其他工具）。'
         + String(settings.personaNote || '').trim().slice(0, 120);
       let wakeError = null;
       try { await this.wake(item.key, { proactive: true, privateProactive: true, wakeNote: note }); }
