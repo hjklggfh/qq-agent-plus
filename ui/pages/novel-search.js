@@ -46,6 +46,7 @@ function renderNovelSearchSection(config) {
     : (s.hasGlobalPixivCookie ? '（当前自动复用 PID 搜索中的 Pixiv Cookie）' : '（未配置：游客模式仅搜全年龄，填 PHPSESSID 可解锁全站 R-18）');
 
   return `<h3>小说检索（Pixiv / 禁忌书屋 / ESJZone / TG 频道多源聚合）</h3>
+    <div class="fc-jump-banner"><span>💡 可在「功能与群权限中心」按群名可视化勾选小说检索的授权群与私聊开关。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="novel-search">去权限中心管理 →</button></div>
     <p class="hint">发送“/搜小说 关键词”、“/P站小说 关键词”、“/禁忌书屋 关键词”、“/ESJ 关键词”或“/小说最新”，支持 #标签 组合与 -避雷词（如“/搜小说 #纯爱 #校园 -NTR”）。由东京中转检索并自动去广告/过滤语C水帖，以合并转发卡片展示；群友回复序号即可合成 UTF-8 .txt 上传群文件。</p>
     <div class="field"><label><input id="novel-search-enabled" type="checkbox" ${s.enabled ? 'checked' : ''}> 启用小说检索</label></div>
     <div class="field"><label>启用的书源</label>

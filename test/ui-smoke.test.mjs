@@ -222,7 +222,7 @@ test('功能总览可筛选、刷新与跳转，状态刷新保留输入且不�
     const doc = window.document;
     assert.equal(Boolean(doc.querySelector('#feature-center')), true);
     assert.equal(Boolean(doc.querySelector('[data-global-admin-settings]')), false, 'overview is not a settings editor');
-    assert.equal(doc.querySelectorAll('#feature-center-list article').length, 16);
+    assert.equal(doc.querySelectorAll('#feature-center-list article').length, PUBLIC_FEATURES.length);
     const search = doc.querySelector('#feature-center-search');
     search.value = '汇报'; search.dispatchEvent(new window.Event('input'));
     assert.equal(doc.querySelectorAll('#feature-center-list article').length, 1);
@@ -846,13 +846,152 @@ test('媒体转发设置真实DOM渲染B站与抖音独立配置、无yt-dlp旧�
     assert.equal(savedPatches[0].douyin.maxGalleryImages, 15);
     assert.equal(savedPatches[0].douyin.preferredAuthor, '科技评测');
 
-    // 验证仅启用抖音时功能总览回退状态也为“已启用”
+    // 验证仅启用抖音时功能总览回退状态：抖音已启用、B站已关闭
     ctx.__dyOnly = { bilibili: { enabled: false }, douyin: { enabled: true } };
     vm.runInContext('state.settingsSection = "feature-center"; state.featureCenterData = null; state.config = Object.assign({}, state.config, __dyOnly); renderSettings();', ctx);
     await settle(40);
     const cards = [...doc.querySelectorAll('.feature-center-card')];
-    const mediaCard = cards.find(card => card.textContent.includes('媒体转发'));
-    assert.ok(mediaCard, '功能总览应包含媒体转发卡片');
-    assert.match(mediaCard.textContent, /已启用/);
+    const dyCard = cards.find(card => card.textContent.includes('抖音媒体转发'));
+    const biliCard = cards.find(card => card.textContent.includes('B 站媒体转发'));
+    assert.ok(dyCard, '功能总览应包含抖音媒体转发卡片');
+    assert.ok(biliCard, '功能总览应包含 B 站媒体转发卡片');
+    assert.match(dyCard.textContent, /已启用/);
+    assert.match(biliCard.textContent, /已关闭/);
   } finally { window.happyDOM?.abort?.(); }
 });
+
+test('功能与群权限中心：双视角切换、直接开关、范围抽屉、单群行为参数、矩阵点击与静默轮询不冲掉编辑', { skip: SKIP }, async () => {
+  const { window, ctx, errors } = loadPage();
+  await settle();
+  try {
+    const applied = [];
+    const buildPayload = (biliEnabled = true, biliDenied = [], convMode = undefined) => ({
+      features: PUBLIC_FEATURES.map((f) => ({
+        ...f,
+        enabled: f.id === 'bilibili' ? biliEnabled : f.id === 'haigui-tang' ? false : f.defaultEnabled === true,
+        scopeSummary: f.id === 'bilibili'
+          ? { mode: 'follow-groups-private-bool', groupMode: 'all', allowedGroups: [], deniedGroups: biliDenied, privateMode: 'bool', allowPrivate: false, allowedPrivate: [], deniedPrivate: [] }
+          : f.id === 'haigui-tang'
+            ? { mode: 'allowlist-chats', groupMode: 'allowlist', allowedGroups: ['100001'], deniedGroups: [], privateMode: 'list', allowPrivate: false, allowedPrivate: [], deniedPrivate: [] }
+            : null
+      })),
+      access: {
+        base: { allow: { groups: ['100001'], private: ['123456'] }, deny: { groups: [], private: [] }, allowAllWhenEmpty: false, ownerUin: '123456' },
+        scopedFeatureIds: ['bilibili', 'haigui-tang'],
+        globalBehavior: { conversationMode: 'legacy', unifiedMode: true, sliderPos: 100, unifiedTier: true, timeControlEnabled: false, timeControlSchedule: { mode: 'always', windows: [] }, pixivRatings: ['safe'], crossChatEnabled: false, crossChatPrivacy: false },
+        chats: {
+          'group:100001': {
+            key: 'group:100001', kind: 'group', id: '100001',
+            base: { allowed: true, denied: false, explicitAllow: true, isOwner: false },
+            features: {
+              bilibili: { applicable: true, granted: !biliDenied.includes('100001'), effective: biliEnabled && !biliDenied.includes('100001'), globalEnabled: biliEnabled, baseAllowed: true, baseDenied: false, source: biliDenied.includes('100001') ? 'denied' : 'follow-all', privateGlobalControlled: false, reasons: biliDenied.includes('100001') ? ['feature-denied'] : [] },
+              'haigui-tang': { applicable: true, granted: true, effective: false, globalEnabled: false, baseAllowed: true, baseDenied: false, source: 'allowlist', privateGlobalControlled: false, reasons: ['global-disabled'] }
+            },
+            enabledFeatureCount: biliEnabled && !biliDenied.includes('100001') ? 1 : 0,
+            attentionCount: 1,
+            behavior: {
+              conversation: { globalMode: 'legacy', unifiedMode: true, override: convMode || null, effectiveMode: convMode || 'legacy' },
+              responseRate: { globalPos: 100, unifiedTier: true, override: null, effectivePos: 100 },
+              timeControl: { enabled: false, globalSchedule: { mode: 'always', windows: [] }, override: null, active: true },
+              pixivRatings: { defaultRatings: ['safe'], override: null, effectiveRatings: ['safe'] },
+              crossChat: { enabled: false, globalPrivacy: false, rule: null }
+            },
+            runtimeControl: null
+          }
+        },
+        stats: { totalFeatures: PUBLIC_FEATURES.length, enabledFeatures: biliEnabled ? 5 : 4, allowGroups: 1, allowPrivate: 1, denyGroups: 0, denyPrivate: 0, attentionChats: 1 }
+      },
+      tasks: [],
+      runtime: { mode: 'active', paused: false },
+      external: [],
+      observedAt: Date.now()
+    });
+
+    let curBiliEnabled = true;
+    let curBiliDenied = [];
+    let curConvMode = undefined;
+    const previousFetch = window.fetch;
+    window.fetch = async (url, options = {}) => {
+      if (url === '/api/features') {
+        return { ok: true, json: async () => buildPayload(curBiliEnabled, curBiliDenied, curConvMode) };
+      }
+      if (url === '/api/onebot/groups') {
+        return { ok: true, json: async () => ({ groups: [{ id: '100001', name: '测试大群' }] }) };
+      }
+      if (url === '/api/onebot/friends') {
+        return { ok: true, json: async () => ({ friends: [{ id: '123456', name: '管理员好友' }] }) };
+      }
+      if (url === '/api/chats') {
+        return { ok: true, json: async () => ({ chats: [] }) };
+      }
+      if (url === '/api/access-center/apply' && options.method === 'POST') {
+        const body = JSON.parse(options.body);
+        applied.push(body);
+        if (body.action === 'global-toggle' && body.featureId === 'bilibili') curBiliEnabled = body.enabled;
+        if (body.action === 'feature-scope' && body.featureId === 'bilibili') curBiliDenied = body.scope.deniedGroups || [];
+        if (body.action === 'chat-feature' && body.featureId === 'bilibili') curBiliDenied = body.enabled ? [] : ['100001'];
+        if (body.action === 'chat-behavior' && body.behavior?.conversationMode) curConvMode = body.behavior.conversationMode;
+        const p = buildPayload(curBiliEnabled, curBiliDenied, curConvMode);
+        return { ok: true, json: async () => ({ ok: true, note: '已应用', features: p.features, access: p.access, observedAt: Date.now() }) };
+      }
+      return previousFetch(url, options);
+    };
+
+    window.switchTab('features');
+    await settle(60);
+    const doc = window.document;
+
+    // 1) 直接切换卡片全局开关
+    const biliToggle = doc.querySelector('[data-feature-toggle="bilibili"]');
+    assert.ok(biliToggle && biliToggle.checked === true);
+    biliToggle.checked = false;
+    biliToggle.dispatchEvent(new window.Event('change'));
+    await settle(50);
+    assert.equal(applied.at(-1).action, 'global-toggle');
+    assert.equal(applied.at(-1).featureId, 'bilibili');
+    assert.equal(applied.at(-1).enabled, false);
+
+    // 2) 展开范围抽屉、验证真实群名显示，并验证静默轮询不关闭抽屉
+    doc.querySelector('[data-feature-scope-toggle="bilibili"]').click();
+    await settle(60);
+    assert.ok(doc.querySelector('.fc-scope-drawer[data-scope-feature="bilibili"]'));
+    assert.match(doc.querySelector('.fc-scope-drawer').textContent, /测试大群/);
+    await vm.runInContext('loadFeatureCenter({ quiet: true })', ctx);
+    await settle(40);
+    assert.ok(doc.querySelector('.fc-scope-drawer[data-scope-feature="bilibili"]'), '静默轮询不应收起已展开的范围抽屉');
+    doc.querySelector('.fc-scope-save').click();
+    await settle(50);
+    assert.equal(applied.at(-1).action, 'feature-scope');
+
+    // 3) 切换至「按群 / 会话管理」逐群详情：看到真实群名 + 未生效原因 + 修改行为参数 + 静默轮询不冲掉脏表单
+    doc.querySelector('[data-fc-view="chats"]').click();
+    await settle(60);
+    assert.match(doc.querySelector('#fc-chat-list').textContent, /测试大群/);
+    assert.match(doc.querySelector('#fc-chat-detail').textContent, /未生效：总开关已关/);
+
+    const convSel = doc.querySelector('#fc-beh-conv');
+    convSel.value = 'lifecycle';
+    convSel.dispatchEvent(new window.Event('change'));
+    await vm.runInContext('loadFeatureCenter({ quiet: true })', ctx);
+    await settle(40);
+    assert.equal(doc.querySelector('#fc-beh-conv').value, 'lifecycle', '静默轮询不应冲掉未保存的单群行为参数');
+    doc.querySelector('#fc-behavior-save').click();
+    await settle(50);
+    assert.equal(applied.at(-1).action, 'chat-behavior');
+    assert.equal(applied.at(-1).behavior.conversationMode, 'lifecycle');
+
+    // 4) 切换至「群权限总览矩阵」并点击单元格即时切换
+    doc.querySelector('[data-chat-mode="matrix"]').click();
+    await settle(50);
+    const cell = doc.querySelector('[data-matrix-chat="group:100001"][data-matrix-feature="bilibili"]');
+    assert.ok(cell, '矩阵应渲染 group:100001 的 B 站单元格');
+    cell.click();
+    await settle(50);
+    assert.equal(applied.at(-1).action, 'chat-feature');
+    assert.equal(applied.at(-1).featureId, 'bilibili');
+    assert.equal(applied.at(-1).enabled, false);
+
+    assert.deepEqual(errors, []);
+  } finally { window.happyDOM?.abort?.(); }
+});
+

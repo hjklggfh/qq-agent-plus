@@ -32,7 +32,15 @@ import { Orchestrator } from '../core/orchestrator.js';
 import { activeAltChats, altPersonaReady, clearChatProfile, personaSwitchConfig } from '../core/persona-switch.js';
 import { DailyMomentsManager } from '../features/daily-moments.js';
 import { createAppBackgroundTasks } from '../core/app-background-tasks.js';
-import { FEATURE_CATALOG } from '../../ui/core/feature-catalog.js';
+import {
+  buildAccessCenterSnapshot,
+  buildFeatureInventory,
+  planBaseChatAccessPatch,
+  planChatBehaviorPatch,
+  planChatFeaturePatch,
+  planFeatureScopePatch,
+  planGlobalTogglePatch
+} from '../features/access-control-center.js';
 import { DailyReportManager, reportHostSnapshot } from '../features/daily-report.js';
 import { QzoneInteractionManager } from '../features/qzone-interactions.js';
 import { GroupDigestManager } from '../features/group-digest.js';
@@ -1240,12 +1248,18 @@ export function createApp({
           jmConfiguredGroups: () => jmFeature.configuredGroups(),
           onChange: (feature, target) => {
             if (feature === '基础聊天') orchestrator.enforceChatControl(target);
-            if (feature === '跑团') orchestrator.enforceTrpgState();
-            if (feature === '群搜图') imageSearch.enforce();
-            if (feature === '群找资源') resourceSearch.enforce();
-            if (feature === '群搜小说') novelSearch.enforce();
-            if (feature === '群日报') backgroundTasks.reconcile().catch(error => log('[background] 配置同步失败：', error?.message || error));
+            if (feature === '跑团' || feature === '总开关:trpg') orchestrator.enforceTrpgState();
+            if (feature === '群搜图' || feature === '总开关:image-search') imageSearch.enforce();
+            if (feature === '群找资源' || feature === '总开关:resource-search') resourceSearch.enforce();
+            if (feature === '群搜小说' || feature === '总开关:novel-search') novelSearch.enforce();
+            if (feature === 'PID' || feature === '美图' || feature === '总开关:pixiv') pixiv.enforce();
+            if (feature === '总开关:daily-report') dailyReport.enforce();
+            if (feature === '总开关:jm') jmFeature?.syncPrompt?.();
+            if (feature === '群日报' || feature === 'JM推送' || String(feature).startsWith('总开关:')) {
+              backgroundTasks.reconcile().catch(error => log('[background] 配置同步失败：', error?.message || error));
+            }
             auditWrite('admin-chat.access-update', target, { after: { feature, actorId: senderId } });
+            emit('status', { configUpdated: true });
             emit('chat-update', target);
           }
         });
@@ -3612,19 +3626,139 @@ export function createApp({
     });
   });
   router.add('GET', '/api/daily-report', async (_req, res) => json(res, 200, dailyReport.status()));
+  function accessCenterOptions() {
+    return {
+      jmChatAllowed: (target) => jmFeature.isChatAllowed(target),
+      jmConfiguredGroups: () => jmFeature.configuredGroups(),
+      pixivChatRatings: pixiv.snapshot().settings.chatRatings,
+      archivedChats: store.listChats(),
+      getChatRuntime: (chatKey) => {
+        const control = incidentPilot?.getChatControl?.(chatKey) || null;
+        if (!control) return null;
+        if (chatKey.startsWith('private:')) {
+          return { ...control, mode: privateRuntimeMode(control) };
+        }
+        return control;
+      }
+    };
+  }
   router.add('GET', '/api/features', async (_req, res) => {
     const cfg = getConfig();
+    const opts = accessCenterOptions();
     return json(res, 200, {
-      features: FEATURE_CATALOG.map(feature => ({ ...feature,
-        enabled: feature.id === 'reminders'
-          ? cfg.reminders?.enabled !== false
-          : (feature.id === 'media'
-            ? (cfg.bilibili?.enabled === true || cfg.douyin?.enabled === true)
-            : cfg[feature.configKey]?.enabled === true) })),
+      features: buildFeatureInventory(cfg, opts),
+      access: buildAccessCenterSnapshot(cfg, opts),
       tasks: backgroundTasks.snapshot(),
       runtime: { mode: cfg.runtime?.mode || 'observe', paused: cfg.runtime?.paused === true },
       external: ['数据备份、健康巡检、进程保护和审计清理由 systemd 定时器管理',
         '东京恢复巡检与云端兜底独立运行，保持原有运维入口'],
+      observedAt: Date.now()
+    });
+  });
+  router.add('POST', '/api/access-center/apply', async (req, res) => {
+    let body;
+    try {
+      body = await readBody(req, 65536);
+    } catch (error) {
+      return json(res, 400, { ok: false, error: String(error?.message ?? error) });
+    }
+    const cfgNow = getConfig();
+    const auditBefore = structuredClone(cfgNow);
+    const opts = accessCenterOptions();
+    const previousRecallPolicy = recallPolicyKey(cfgNow);
+    const previousIdentitySources = JSON.stringify({
+      allow: cfgNow.allow || {},
+      deny: cfgNow.deny || {},
+      allowAllWhenEmpty: cfgNow.allowAllWhenEmpty === true,
+      blocklist: cfgNow.blocklist || {}
+    });
+    const previousModes = new Map(
+      store.listChats().map((chatKey) => [chatKey, conversationConfigForChat(chatKey).mode])
+    );
+
+    let planned;
+    try {
+      const action = String(body?.action || '').trim();
+      if (action === 'global-toggle') {
+        planned = planGlobalTogglePatch(cfgNow, body.featureId, body.enabled);
+      } else if (action === 'base-chat') {
+        planned = planBaseChatAccessPatch(cfgNow, body);
+      } else if (action === 'chat-feature') {
+        planned = planChatFeaturePatch(cfgNow, body.target, body.featureId, body.enabled, opts);
+      } else if (action === 'feature-scope') {
+        planned = planFeatureScopePatch(cfgNow, body.featureId, body.scope || body, opts);
+      } else if (action === 'chat-behavior') {
+        planned = planChatBehaviorPatch(cfgNow, body.target, body.behavior || body, opts);
+      } else {
+        throw new Error(`不支持的权限中心操作：${action || '(空)'}`);
+      }
+    } catch (error) {
+      auditWrite('access-center.update', String(body?.target || body?.featureId || 'access-center'), {
+        req, before: auditBefore, ok: false, error: String(error?.message ?? error)
+      });
+      return json(res, 400, { ok: false, error: String(error?.message ?? error) });
+    }
+
+    let next;
+    try {
+      next = updateConfig(planned.patch);
+    } catch (error) {
+      auditWrite('access-center.update', String(body?.target || body?.featureId || 'access-center'), {
+        req, before: auditBefore, ok: false, error: String(error?.message ?? error)
+      });
+      return json(res, 400, { ok: false, error: String(error?.message ?? error) });
+    }
+
+    auditWrite('access-center.update', String(body?.target || body?.featureId || 'access-center'), {
+      req, before: auditBefore, after: next, changed: changedTopKeys(auditBefore, next)
+    });
+
+    enforceRecallPolicy(previousRecallPolicy);
+    orchestrator.enforceTrpgState();
+    imageSearch.enforce();
+    resourceSearch.enforce();
+    novelSearch.enforce();
+    pixiv.enforce();
+    dailyReport.enforce();
+    jmFeature?.syncPrompt?.();
+
+    for (const chatKey of planned.affectedChats || []) {
+      if (chatKey === '*') {
+        for (const k of store.listChats()) orchestrator.enforceChatControl(k);
+      } else if (chatKey) {
+        orchestrator.enforceChatControl(chatKey);
+      }
+    }
+    let closedThreads = 0;
+    for (const [chatKey, previousMode] of previousModes) {
+      if (conversationConfigForChat(chatKey).mode !== previousMode) {
+        if (store.closeConversationThread(chatKey, 'mode-changed')) closedThreads += 1;
+      }
+    }
+    await backgroundTasks.reconcile();
+    const identitySourcesChanged = JSON.stringify({
+      allow: next.allow || {},
+      deny: next.deny || {},
+      allowAllWhenEmpty: next.allowAllWhenEmpty === true,
+      blocklist: next.blocklist || {}
+    }) !== previousIdentitySources;
+    if (identityPilotEnabled(next) && identitySourcesChanged) {
+      try {
+        await syncIdentityPilot({ reindex: true, reconfigure: true });
+      } catch (error) {
+        log('[access-center] 同步统一身份库失败：', error?.message || error);
+      }
+    }
+    emit('status', { configUpdated: true });
+    if (closedThreads || (planned.affectedChats || []).length) emit('chat-update', '*');
+    const nextOpts = accessCenterOptions();
+    return json(res, 200, {
+      ok: true,
+      note: planned.note,
+      config: safeConfigWithAsrStatus(next),
+      features: buildFeatureInventory(next, nextOpts),
+      access: buildAccessCenterSnapshot(next, nextOpts),
+      tasks: backgroundTasks.snapshot(),
       observedAt: Date.now()
     });
   });
@@ -4068,6 +4202,7 @@ export function createApp({
     novelSearch.enforce();
     pixiv.enforce();
     dailyReport.enforce();
+    jmFeature?.syncPrompt?.();
     for (const [chatKey, previousMode] of previousModes) {
       if (conversationConfigForChat(chatKey).mode !== previousMode) {
         if (store.closeConversationThread(chatKey, 'mode-changed')) closedThreads += 1;

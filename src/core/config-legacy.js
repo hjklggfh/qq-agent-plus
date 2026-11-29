@@ -84,6 +84,9 @@ export const DEFAULT_CONFIG = {
   bilibili: {
     enabled: false,
     allowPrivate: false,
+    groupScope: 'all',
+    allowedGroups: [],
+    deniedGroups: [],
     qn: 16,
     mediaDir: '',
     downloader: 'bilibili-api',
@@ -103,6 +106,9 @@ export const DEFAULT_CONFIG = {
   douyin: {
     enabled: false,
     allowPrivate: false,
+    groupScope: 'all',
+    allowedGroups: [],
+    deniedGroups: [],
     preferredQuality: '720p',
     mediaDir: '',
     maxDurationSeconds: 900,

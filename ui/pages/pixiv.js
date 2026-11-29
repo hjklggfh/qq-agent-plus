@@ -11,7 +11,9 @@ function renderPixivSection(config) {
   const allowGroups = Array.isArray(config.allow?.groups) ? [...new Set(config.allow.groups.map(String).filter(Boolean))] : [];
   const meituGroups = Array.isArray(s.meituGroups) ? [...new Set(s.meituGroups.map(String).filter(Boolean))] : [];
   const extraMeituGroups = allowGroups.length ? meituGroups.filter((id) => !allowGroups.includes(id)) : meituGroups;
-  return `<h3>PID 搜索</h3><p class="hint">Agent 内置 Pixiv 功能。发送“PID 作品号”或完整作品链接，无需聊天模型；“PID 作品号 21-40”取指定页。关键词请求仍可由模型调用。</p>
+  return `<h3>PID 搜索</h3>
+  <div class="fc-jump-banner"><span>💡 PID 搜索按群范围、/美图 群名单与各群分级覆盖均可在「功能与群权限中心」一站式勾选。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="pixiv">去权限中心管理 →</button></div>
+  <p class="hint">Agent 内置 Pixiv 功能。发送“PID 作品号”或完整作品链接，无需聊天模型；“PID 作品号 21-40”取指定页。关键词请求仍可由模型调用。</p>
   <div class="field"><label><input id="pixiv-enabled" type="checkbox" ${s.enabled ? 'checked' : ''}> 启用 PID 搜索</label></div>
   <div class="field-row"><div class="field"><label>默认发送方式</label><select id="pixiv-output"><option value="images" ${s.outputFormat !== 'pdf' ? 'selected' : ''}>图片合并卡片</option><option value="pdf" ${s.outputFormat === 'pdf' ? 'selected' : ''}>作品图片打包为 PDF 文件</option></select></div>
   <div class="field"><label>PDF 每次最多页数</label><input id="pixiv-pdf-pages" type="number" min="1" max="1000" value="${esc(s.maxPdfPages ?? 500)}"></div>

@@ -49,4 +49,13 @@ test('仅管理员私聊可管理权限；普通消息和重发不修改现有�
   assert.equal(isChatAllowed('group:100001'), false);
   assert.deepEqual(getConfig().jm.deniedChats, ['group:100001']);
   assert.equal(fs.readFileSync(oldJmFile, 'utf8'), oldJmBytes);
+
+  const wakesBefore = wakes;
+  await event('123456', 5, '功能 开启 group:100001 美图');
+  assert.deepEqual(getConfig().pixiv.meituGroups, ['100001']);
+  await event('123456', 6, '功能 关闭 group:100001 B站');
+  assert.deepEqual(getConfig().bilibili.deniedGroups, ['100001']);
+  await event('123456', 7, '功能 总开关 开启 B站');
+  assert.equal(getConfig().bilibili.enabled, true);
+  assert.equal(wakes, wakesBefore);
 });

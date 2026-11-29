@@ -65,6 +65,13 @@ function normalizeConfig(config = {}) {
   return {
     enabled: c.enabled === true,
     allowPrivate: c.allowPrivate === true,
+    groupScope: c.groupScope === 'allowlist' ? 'allowlist' : 'all',
+    allowedGroups: Array.isArray(c.allowedGroups)
+      ? [...new Set(c.allowedGroups.map(String).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500)
+      : [],
+    deniedGroups: Array.isArray(c.deniedGroups)
+      ? [...new Set(c.deniedGroups.map(String).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500)
+      : [],
     preferredQuality: normalizeDouyinQuality(c.preferredQuality),
     mediaDir: String(c.mediaDir || '').trim(),
     maxDurationSeconds: Math.min(7200, Math.max(30, Number(c.maxDurationSeconds) || 900)),
@@ -110,6 +117,22 @@ export class DouyinAutoForward {
     };
   }
 
+  isChatAllowed(chatKey, cfg = normalizeConfig(this.getConfig())) {
+    const [kind, id] = String(chatKey || '').split(':');
+    if (kind === 'private') return cfg?.allowPrivate === true;
+    if (kind === 'group') {
+      if (!id) return false;
+      const denied = Array.isArray(cfg?.deniedGroups) ? cfg.deniedGroups.map(String) : [];
+      if (denied.includes(id)) return false;
+      if (cfg?.groupScope === 'allowlist') {
+        const allowed = Array.isArray(cfg?.allowedGroups) ? cfg.allowedGroups.map(String) : [];
+        return allowed.includes(id);
+      }
+      return true;
+    }
+    return false;
+  }
+
   extractUrls(text) {
     return pickDouyinLinks(text);
   }
@@ -121,7 +144,7 @@ export class DouyinAutoForward {
 
   handleMessage({ chatKey, text, segments = null, messageId = null, isSelf = false } = {}) {
     const cfg = normalizeConfig(this.getConfig());
-    if (!cfg.enabled || isSelf || !chatKey || (!cfg.allowPrivate && String(chatKey).startsWith('private:'))) return;
+    if (!cfg.enabled || isSelf || !chatKey || !this.isChatAllowed(chatKey, cfg)) return;
     const urls = [...new Set([...this.extractUrls(text), ...this.extractUrlsFromSegments(segments)])];
     if (urls.length) this.log.info?.(`[douyin] 检测到 ${urls.length} 个链接：${urls.join(', ')}`);
     for (const url of urls) this.enqueue({ chatKey: String(chatKey), url, messageId, cfg });

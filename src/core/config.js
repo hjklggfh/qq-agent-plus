@@ -370,6 +370,29 @@ export function updateConfig(patch) {
       }
     }
   }
+  for (const [secKey, secLabel] of [['bilibili', 'B站转发'], ['douyin', '抖音转发']]) {
+    if (!Object.hasOwn(rawPatch, secKey)) continue;
+    const mediaPatch = rawPatch[secKey];
+    if (!mediaPatch || typeof mediaPatch !== 'object' || Array.isArray(mediaPatch)) {
+      throw new Error(`${secLabel}配置必须是对象`);
+    }
+    for (const flag of ['enabled', 'allowPrivate']) {
+      if (Object.hasOwn(mediaPatch, flag) && typeof mediaPatch[flag] !== 'boolean') {
+        throw new Error(`${secLabel} ${flag} 须为布尔值`);
+      }
+    }
+    if (Object.hasOwn(mediaPatch, 'groupScope') && !['all', 'allowlist'].includes(mediaPatch.groupScope)) {
+      throw new Error(`${secLabel} 群生效范围必须是 all 或 allowlist`);
+    }
+    for (const field of ['allowedGroups', 'deniedGroups']) {
+      if (!Object.hasOwn(mediaPatch, field)) continue;
+      const list = mediaPatch[field];
+      if (!Array.isArray(list) || list.length > 500
+        || list.some((id) => typeof id !== 'string' || !/^\d{5,15}$/.test(id))) {
+        throw new Error(`${secLabel} ${field} 必须是最多 500 项的群号列表`);
+      }
+    }
+  }
   const autoUpdateEnabled = hasOwn(rawPatch?.autoUpdate, 'enabled')
     ? rawPatch.autoUpdate.enabled === true
     : current.autoUpdate?.enabled === true;

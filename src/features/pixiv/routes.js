@@ -23,9 +23,11 @@ export function installPixivRoutes(app, manager) {
         patch.chatRatings = { __replace__: patch.chatRatings.__replace__ || patch.chatRatings };
         patch.chatRatingsMigrated = true;
       }
-      if (Object.hasOwn(patch, 'meituGroups')) {
-        const list = patch.meituGroups?.__replace__ ?? patch.meituGroups;
-        patch.meituGroups = [...new Set(list.map(String))];
+      for (const field of ['meituGroups', 'allowedGroups', 'deniedGroups']) {
+        if (Object.hasOwn(patch, field)) {
+          const list = patch[field]?.__replace__ ?? patch[field];
+          patch[field] = [...new Set(list.map(String))];
+        }
       }
       app.updateConfig({ pixiv: patch }); manager.enforce();
       app.auditWrite?.('pixiv.settings', '/api/pixiv/settings', { req, ok: true });

@@ -17,6 +17,8 @@ let runtimeState = null;
 let featureHandleMessage = null;
 let featureIsDirectMessage = null;
 let rankScheduler = null;
+let registeredDefs = [];
+let syncPromptFn = null;
 
 function responseFromFetch(response, url) {
   return response.arrayBuffer().then((bytes) => ({
@@ -121,6 +123,7 @@ export function initJmFeature({ dataDir, getConfig, onebot, sender, log = consol
       isChatAllowed: jmChatAllowed,
       configuredGroups: configuredJmGroups,
       rankScheduler,
+      syncPrompt: syncPromptFn,
     };
   }
   initialized = true;
@@ -139,6 +142,7 @@ export function initJmFeature({ dataDir, getConfig, onebot, sender, log = consol
   };
   runtimeState = runtime;
   const defs = [];
+  registeredDefs = defs;
   const logInfo = typeof log === 'function' ? log : (...args) => console.info(...args);
   const logWarn = typeof log === 'function' ? log : (...args) => console.warn(...args);
   const api = {
@@ -178,6 +182,14 @@ export function initJmFeature({ dataDir, getConfig, onebot, sender, log = consol
   });
   featureHandleMessage = (ctx, message) => activated?.handleMessage?.(hostToolContext(ctx, runtime), message);
   featureIsDirectMessage = (message) => activated?.isDirectMessage?.(message) === true;
+  syncPromptFn = () => {
+    if (!runtimeState) return;
+    registerBuiltinFeature({
+      toolDefs: registeredDefs,
+      // 关闭时连提示词一起摘掉，避免模型在功能关闭后仍尝试调用 JM 工具。
+      promptSections: runtimeState.getConfig()?.jm?.enabled === false ? [] : jmPromptSections()
+    });
+  };
   deactivation = async () => {
     await rankScheduler?.shutdown?.();
     rankScheduler = null;
@@ -187,13 +199,11 @@ export function initJmFeature({ dataDir, getConfig, onebot, sender, log = consol
     deactivation = null;
     featureHandleMessage = null;
     featureIsDirectMessage = null;
+    registeredDefs = [];
+    syncPromptFn = null;
     registerBuiltinFeature({ toolDefs: [], promptSections: [] });
   };
-  registerBuiltinFeature({
-    toolDefs: defs,
-    // 关闭时连提示词一起摘掉，避免模型在功能关闭后仍尝试调用 JM 工具。
-    promptSections: runtime.getConfig()?.jm?.enabled === false ? [] : jmPromptSections()
-  });
+  syncPromptFn();
   return {
     handleMessage: featureHandleMessage,
     isDirectMessage: featureIsDirectMessage,
@@ -201,6 +211,7 @@ export function initJmFeature({ dataDir, getConfig, onebot, sender, log = consol
     isChatAllowed: jmChatAllowed,
     configuredGroups: configuredJmGroups,
     rankScheduler,
+    syncPrompt: syncPromptFn,
   };
 }
 

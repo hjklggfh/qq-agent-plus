@@ -26,6 +26,7 @@ function renderResourceSearchSection(config) {
     ? `（已自动复用以图搜图东京中转 ${config.imageSearch?.relayUrl || s.tokyoRelayUrl || 'http://127.0.0.1:3220'}）`
     : (s.effectiveProxyUrl ? `（当前生效本机代理 ${s.effectiveProxyUrl}）` : '（留空则优先复用以图搜图东京中转 3220 或 Pixiv 本机隧道）');
   return `<h3>资源检索（DeepSeek 后台多轮深度检索）</h3>
+    <div class="fc-jump-banner"><span>💡 可在「功能与群权限中心」按群名可视化勾选资源检索的授权群与私聊开关。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="resource-search">去权限中心管理 →</button></div>
     <p class="hint">发送“/找资源 游戏名”、“/求资源 游戏名”或“/搜黄油 游戏名”，也支持模糊剧情描述或附带/引用回复一张游戏截图发送“/找资源”。后台由 DeepSeek 主导多轮检索（最高 8 轮，结合高并发多站爬取与东京受控外网读页，不加载聊天人设与群聊历史，不阻塞前台正常聊天），完成后以合并转发卡片返回免费资源与正版参考。</p>
     <div class="field"><label><input id="resource-search-enabled" type="checkbox" ${s.enabled ? 'checked' : ''}> 启用资源检索</label></div>
     <div class="field"><label>并发检索站点（建议勾选多个站点，避免单一站点漏搜或找错）</label>

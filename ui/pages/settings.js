@@ -7,7 +7,7 @@
 
 import {
   closeModelModal, currentThinkingRaw, loadSettings, modelModalShell, refreshStatus,
-  renderExperimentalSettingsSection, renderSettings, renderThinkingSeg, thinkingStops
+  renderExperimentalSettingsSection, renderSettings, renderThinkingSeg, switchTab, thinkingStops
 } from '../app.js';
 import { api } from '../core/api.js';
 import {
@@ -72,10 +72,15 @@ function renderSettingsSidebar() {
   const s = state.status;
   const sidebar = $('#settings-sidebar');
   if (!sidebar) return;
+  const featureMenu = FEATURE_SECTIONS.filter(id => id !== 'feature-center').map(id => {
+    if (id === 'media') return ['media', '媒体转发'];
+    const found = FEATURE_CATALOG.find(item => item.id === id);
+    return [id, found ? found.name : id];
+  });
   const allMenu = [
     ['api', '模型 API'],
-    ['feature-center', '功能总览'],
-    ...FEATURE_CATALOG.filter(item => !item.area && !item.section).map(item => [item.id, item.name]),
+    ['feature-center', '功能与权限'],
+    ...featureMenu,
     ['haigui-tang', '海龟汤'],
     ['memory', '记忆'],
     ['bailian', '百炼记忆增强'],
@@ -122,6 +127,7 @@ function renderSettingsImpl() {
   const box = $('#settings-form');
   renderSettingsSidebar();
   box.classList.toggle('appearance-settings', state.settingsSection === 'appearance');
+  box.classList.toggle('feature-center-settings', state.settingsSection === 'feature-center');
   box.innerHTML = `
     ${renderSettingsSection(c)}`;
   if (state.settingsSection === 'feature-center') {
@@ -134,6 +140,14 @@ function renderSettingsImpl() {
   }
   bindSettingsEvents(c);
   bindCrossSectionControls();
+  box.querySelectorAll('[data-jump-feature-center]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.featureCenterView = btn.dataset.jumpFeatureCenter === 'chats' ? 'chats' : 'features';
+      state.featureCenterExpandedFeature = btn.dataset.jumpFeatureId || '';
+      state.settingsSection = 'feature-center';
+      switchTab('settings');
+    });
+  });
   if (state.settingsSection === 'memory') {
     bindRecallControls();
     $('#btn-jump-bailian')?.addEventListener('click', () => {
@@ -160,6 +174,7 @@ function renderJmSection(c) {
   const pushKinds = Array.isArray(j.rankPushKinds) ? j.rankPushKinds : ['daily', 'weekly'];
   const pushChats = Array.isArray(j.rankPushChats) ? j.rankPushChats.map((x) => String(x).replace(/^group:/, '')).join(', ') : '';
   return `<h3 id="settings-jm">JM 禁漫漫画下载</h3>
+    <div class="fc-jump-banner"><span>💡 可在「功能与群权限中心」可视化管理 JM 按群/私聊权限与榜单推送群名单。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="jm">去权限中心管理 →</button></div>
     <div class="hint">JM 是宿主内置功能。下载任务在后台运行，结果发送回触发下载的当前会话；可在这里直接开启、关闭和调整全部参数。</div>
     <div class="field-row">
       <div class="field"><label><input type="checkbox" id="cfg-jm-enabled" ${checked('enabled') ? 'checked' : ''}> 启用 JM 下载</label></div>
@@ -851,6 +866,7 @@ function renderTimeRuleEditor() {
 function renderAllowSection(c) {
   return `
     <h3 id="settings-allow">聊天白名单</h3>
+    <div class="fc-jump-banner"><span>💡 想同时管理基础白名单、黑名单（deny）、私聊运行模式以及每个群的全部功能开关？</span><button type="button" class="btn btn-small" data-jump-feature-center="chats">前往功能与群权限中心 →</button></div>
     <div class="hint" style="margin-bottom:10px">白名单为空时机器人不会在任何群聊/私聊内运行。</div>
     <div class="field"><label>从 QQ 账号直接勾选</label>
       <div style="display:flex;gap:8px">

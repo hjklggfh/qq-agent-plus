@@ -214,6 +214,7 @@ function renderDailyMomentsSection(c) {
     </div>
     <div id="daily-moments-status" class="daily-moments-status"><span class="muted">正在读取状态…</span></div>
     <h3 id="settings-digest">群日报</h3>
+    <div class="fc-jump-banner"><span>💡 可在「功能与群权限中心」跨功能统一勾选群日报的目标群与总开关。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="group-digest">去权限中心管理 →</button></div>
     <div class="checkbox-row"><input type="checkbox" id="cfg-digest-enabled" ${c.groupDigest?.enabled === true ? 'checked' : ''} />
       <label for="cfg-digest-enabled">每天定时把「过去 24 小时群里聊了啥」汇总成一条发到指定群（默认关）</label></div>
     <div class="field-row">
@@ -243,6 +244,7 @@ function renderGroupGameSection(c) {
   const enabled = c.groupGame?.enabled === true;
   return `
     <h3 id="settings-groupgame">群游戏</h3>
+    <div class="fc-jump-banner"><span>💡 群游戏的总开关与白名单群已接入「功能与群权限中心」（与实验功能页开关实时同步）。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="group-game">去权限中心管理 →</button></div>
     <div class="hint">系统负责轮次、计票与判定，模型只负责氛围与解说；卧底的词只走私聊，公开摘要里不含身份。
       默认关、白名单制、每群同时一局。</div>
     <div class="muted" style="margin:6px 0 10px;font-size:12px">当前状态：<b>${enabled ? '已启用' : '已停用'}</b>

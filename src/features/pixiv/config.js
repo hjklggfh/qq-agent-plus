@@ -15,7 +15,8 @@ export const DEFAULT_PIXIV_CONFIG = Object.freeze({
   userAgent: '', excludeAI: false, stateCap: 2000, retryCandidates: 3,
   deadTtlDays: 7, poolSize: 5, pageRetryOnce: 1,
   meituGroups: Object.freeze([]), meituAllowPrivate: false,
-  meituCooldownSeconds: 10, meituMaxImageBytes: 15 * 1024 * 1024, meituMaxEdge: 1600
+  meituCooldownSeconds: 10, meituMaxImageBytes: 15 * 1024 * 1024, meituMaxEdge: 1600,
+  groupScope: 'all', allowedGroups: Object.freeze([]), deniedGroups: Object.freeze([]), allowPrivate: true
 });
 const RATINGS = ['safe', 'r18', 'r18g'];
 export function validRatings(value) {
@@ -26,11 +27,12 @@ export function validatePixivPatch(patch) {
   for (const [key, value] of Object.entries(patch)) {
     if (key.startsWith('has')) continue;
     if (!(key in DEFAULT_PIXIV_CONFIG)) throw new Error(`未知 PID 设置：${key}`);
-    if (['enabled', 'excludeAI', 'chatRatingsMigrated', 'cacheEnabled', 'meituAllowPrivate'].includes(key) && typeof value !== 'boolean') throw new Error('PID 开关须为布尔值');
-    if (key === 'meituGroups') {
+    if (['enabled', 'excludeAI', 'chatRatingsMigrated', 'cacheEnabled', 'meituAllowPrivate', 'allowPrivate'].includes(key) && typeof value !== 'boolean') throw new Error('PID 开关须为布尔值');
+    if (key === 'groupScope' && !['all', 'allowlist'].includes(value)) throw new Error('PID 群生效范围须为 all 或 allowlist');
+    if (['meituGroups', 'allowedGroups', 'deniedGroups'].includes(key)) {
       const list = value?.__replace__ ?? value;
       if (!Array.isArray(list) || list.length > 500 || list.some((id) => typeof id !== 'string' || !/^\d{5,15}$/.test(id))) {
-        throw new Error('美图群白名单须为最多500项群号文本数组');
+        throw new Error(key === 'meituGroups' ? '美图群白名单须为最多500项群号文本数组' : `PID ${key} 须为最多500项群号文本数组`);
       }
     }
     if (key === 'ratings' && !validRatings(value)) throw new Error('至少允许一种有效分级');
@@ -63,10 +65,15 @@ export function validatePixivPatch(patch) {
 }
 export function pixivConfig(raw = {}) {
   const merged = { ...structuredClone(DEFAULT_PIXIV_CONFIG), ...raw };
-  merged.meituGroups = Array.isArray(merged.meituGroups)
-    ? [...new Set(merged.meituGroups.map(String).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500)
-    : [];
+  const normIds = (value) => (Array.isArray(value)
+    ? [...new Set(value.map(String).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500)
+    : []);
+  merged.meituGroups = normIds(merged.meituGroups);
   merged.meituAllowPrivate = merged.meituAllowPrivate === true;
+  merged.groupScope = merged.groupScope === 'allowlist' ? 'allowlist' : 'all';
+  merged.allowedGroups = normIds(merged.allowedGroups);
+  merged.deniedGroups = normIds(merged.deniedGroups);
+  merged.allowPrivate = merged.allowPrivate !== false;
   return merged;
 }
 

@@ -7,6 +7,7 @@ const SEARCH_LABELS = { google: 'Google Lens（浏览器）', serpapi: 'Google L
 function renderImageSearchSection(config) {
   const s = config.imageSearch || {};
   return `<h3>以图搜图</h3>
+    <div class="fc-jump-banner"><span>💡 可在「功能与群权限中心」按群名可视化勾选以图搜图的授权群与私聊开关。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="image-search">去权限中心管理 →</button></div>
     <p class="hint">回复图片发送“找鸡”或“搜图”，也可与图片同条发送。两个关键词都使用 SerpApi：“找鸡”返回单条来源线索文字，“搜图”沿用原有结果和附图方式。明确指令不调用聊天模型。</p>
     <div class="field"><label><input id="image-search-enabled" type="checkbox" ${s.enabled ? 'checked' : ''}> 启用以图搜图</label></div>
     <div class="field"><label>东京中转地址</label><input id="image-search-url" type="url" placeholder="http://127.0.0.1:3220" value="${esc(s.relayUrl || '')}"><div class="hint">推荐通过 SSH 隧道连接东京。地址和令牌按部署文档填写。</div></div>

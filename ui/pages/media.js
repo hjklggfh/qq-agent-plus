@@ -31,6 +31,7 @@ function renderMediaSection(c = {}) {
   const qn = Number(b.qn) || 16;
   return `
     <h3 id="settings-bilibili">B站视频搜索与转发</h3>
+    <div class="fc-jump-banner"><span>💡 B 站转发支持按群范围控制（默认跟随全部基础白名单群，可单群排除或切换仅白名单群）。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="bilibili">管理 B 站群范围 →</button></div>
     <div class="hint">宿主内置 B 站解析与下载接口（免额外工具，无需登录），直接识别群内视频/番剧单集（/ep）/b23 短链与分享卡片并转发，不消耗模型 token。</div>
     <div class="checkbox-row"><input type="checkbox" id="cfg-bili-enabled" ${b.enabled === true ? 'checked' : ''} /><label for="cfg-bili-enabled">启用 B 站自动下载与转发</label></div>
     <div class="checkbox-row"><input type="checkbox" id="cfg-bili-private" ${b.allowPrivate === true ? 'checked' : ''} /><label for="cfg-bili-private">处理白名单私聊中的 B 站链接</label></div>
@@ -59,6 +60,7 @@ function renderMediaSection(c = {}) {
     </div>
     <hr />
     <h3 id="settings-douyin">抖音媒体转发</h3>
+    <div class="fc-jump-banner"><span>💡 抖音转发支持按群范围控制（默认跟随全部基础白名单群，可单群排除或切换仅白名单群）。</span><button type="button" class="btn btn-small" data-jump-feature-center="features" data-jump-feature-id="douyin">管理抖音群范围 →</button></div>
     <div class="hint">自动识别抖音短链（v.douyin.com）、网页/分享链接、口令文案与 QQ 分享卡片，免登录解析并转发无水印视频或图文作品（自动过滤带背景音乐的纯图文）。</div>
     <div class="checkbox-row"><input type="checkbox" id="cfg-dy-enabled" ${d.enabled === true ? 'checked' : ''} /><label for="cfg-dy-enabled">启用抖音自动下载与转发</label></div>
     <div class="checkbox-row"><input type="checkbox" id="cfg-dy-private" ${d.allowPrivate === true ? 'checked' : ''} /><label for="cfg-dy-private">处理白名单私聊中的抖音链接</label></div>

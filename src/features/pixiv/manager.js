@@ -100,7 +100,19 @@ export class PixivManager {
     registerBuiltinFeature({ id: 'pixiv', toolDefs: this.toolDefs() });
   }
   settings() { return pixivConfig(this.options.getConfig().pixiv); }
-  allowed(chatKey) { return this.settings().enabled && this.options.canRun(chatKey); }
+  allowed(chatKey) {
+    const s = this.settings();
+    if (!s.enabled || !this.options.canRun(chatKey)) return false;
+    const [kind, id] = String(chatKey || '').split(':');
+    if (kind === 'private') return s.allowPrivate !== false;
+    if (kind === 'group') {
+      if (!id) return false;
+      if (s.deniedGroups.includes(id)) return false;
+      if (s.groupScope === 'allowlist') return s.allowedGroups.includes(id);
+      return true;
+    }
+    return false;
+  }
   meituAllowed(chatKey) {
     if (!this.options.canRun(chatKey)) return false;
     const s = this.settings();

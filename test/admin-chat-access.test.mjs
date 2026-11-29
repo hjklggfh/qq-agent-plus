@@ -86,3 +86,67 @@ test('JM 管理员覆盖层不改原有群名单', () => {
   assert.deepEqual(config.jm.deniedChats, []);
   assert.deepEqual(legacyGroups, { '100001': { name: '原有群' } });
 });
+
+test('管理员指令支持 美图/PID/B站/抖音/JM推送 及 功能 总开关 列表/开启/关闭', () => {
+  let config = structuredClone(DEFAULT_CONFIG);
+  config.admin.ownerUin = '123456';
+  config.allow.groups = ['100001', '100002'];
+  config.allow.private = ['123456'];
+  config.bilibili.enabled = true;
+  config.douyin.enabled = true;
+  config.pixiv.enabled = true;
+  const changes = [];
+  const mergePatch = (target, patch) => {
+    const out = { ...target };
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+        out[k] = mergePatch(out[k], v);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  };
+  const options = {
+    actorId: '123456',
+    getConfig: () => config,
+    updateConfig: (patch) => { config = mergePatch(config, patch); },
+    onChange: (...args) => changes.push(args)
+  };
+  const run = (text) => executeAdminChatAccessCommand(parseAdminChatAccessCommand(text), options);
+
+  // /美图 按群授权
+  assert.match(run('功能 开启 group:100001 美图'), /已开启/);
+  assert.deepEqual(config.pixiv.meituGroups, ['100001']);
+  assert.match(run('功能 关闭 group:100001 美图'), /已关闭/);
+  assert.deepEqual(config.pixiv.meituGroups, []);
+
+  // B站 / 抖音 / PID 默认全群模式下单群排除与恢复
+  assert.match(run('功能 关闭 group:100001 B站'), /已关闭/);
+  assert.deepEqual(config.bilibili.deniedGroups, ['100001']);
+  assert.match(run('功能 开启 group:100001 B站'), /已开启/);
+  assert.deepEqual(config.bilibili.deniedGroups, []);
+
+  assert.match(run('功能 关闭 group:100001 抖音'), /已关闭/);
+  assert.deepEqual(config.douyin.deniedGroups, ['100001']);
+
+  assert.match(run('功能 关闭 group:100001 PID'), /已关闭/);
+  assert.deepEqual(config.pixiv.deniedGroups, ['100001']);
+
+  // JM 推送仅群聊
+  assert.match(run('功能 开启 group:100001 JM推送'), /已开启/);
+  assert.deepEqual(config.jm.rankPushChats, ['group:100001']);
+  assert.match(run('功能 开启 private:200001 JM推送'), /无法为 private:200001 管理「JM推送」/);
+
+  // 功能 总开关 列表 / 开启 / 关闭
+  assert.match(run('功能 总开关 列表'), /B 站媒体转发/);
+  assert.match(run('功能 总开关 关闭 B站'), /已关闭「B 站媒体转发」/);
+  assert.equal(config.bilibili.enabled, false);
+  assert.match(run('功能 总开关 开启 B站'), /已启用「B 站媒体转发」/);
+  assert.equal(config.bilibili.enabled, true);
+  assert.match(run('功能 总开关 开启 跨聊回忆'), /已启用「跨对话回忆」/);
+  assert.equal(config.memory.crossChat.enabled, true);
+  assert.match(run('功能 总开关 开启 美图'), /没有全局总开关/);
+  assert.ok(changes.length >= 8);
+});
+

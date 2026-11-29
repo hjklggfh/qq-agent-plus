@@ -39,9 +39,11 @@ test('authenticated feature inventory coordinates live tasks and cleans all time
       return response.json();
     };
     const first = await request('/api/features');
-    assert.equal(first.features.length, 16);
+    assert.equal(first.features.length, 28);
     assert.equal(first.tasks.length, 12);
     assert.equal(new Set(first.features.map(item => item.id)).size, first.features.length);
+    assert.ok(first.access && first.access.base && first.access.chats && typeof first.access.chats === 'object' && !Array.isArray(first.access.chats), 'access snapshot returned');
+    assert.equal(first.access.stats.totalFeatures, 28);
     assert.equal(first.tasks.find(item => item.id === 'reminders').state, 'waiting');
     assert.equal(first.tasks.find(item => item.id === 'daily-report').state, 'disabled');
     assert.equal(first.tasks.find(item => item.id === 'jm-rank-push').state, 'disabled');

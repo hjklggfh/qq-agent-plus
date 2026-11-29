@@ -70,6 +70,13 @@ function normalizeConfig(config = {}) {
   return {
     enabled: c.enabled === true,
     allowPrivate: c.allowPrivate === true,
+    groupScope: c.groupScope === 'allowlist' ? 'allowlist' : 'all',
+    allowedGroups: Array.isArray(c.allowedGroups)
+      ? [...new Set(c.allowedGroups.map(String).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500)
+      : [],
+    deniedGroups: Array.isArray(c.deniedGroups)
+      ? [...new Set(c.deniedGroups.map(String).filter((id) => /^\d{5,15}$/.test(id)))].slice(0, 500)
+      : [],
     downloader: String(c.downloader || 'bilibili-api'),
     ffmpeg: String(c.ffmpeg || 'unused'),
     qn: Math.min(80, Math.max(6, Number(c.qn) || 16)),
@@ -126,6 +133,22 @@ export class BilibiliAutoForward {
     };
   }
 
+  isChatAllowed(chatKey, cfg = normalizeConfig(this.getConfig())) {
+    const [kind, id] = String(chatKey || '').split(':');
+    if (kind === 'private') return cfg?.allowPrivate === true;
+    if (kind === 'group') {
+      if (!id) return false;
+      const denied = Array.isArray(cfg?.deniedGroups) ? cfg.deniedGroups.map(String) : [];
+      if (denied.includes(id)) return false;
+      if (cfg?.groupScope === 'allowlist') {
+        const allowed = Array.isArray(cfg?.allowedGroups) ? cfg.allowedGroups.map(String) : [];
+        return allowed.includes(id);
+      }
+      return true;
+    }
+    return false;
+  }
+
   extractUrls(text) {
     return extractCandidateUrls(text, { bareHosts: BARE_BILI_HOSTS }).filter(isAllowedBiliUrl);
   }
@@ -137,7 +160,7 @@ export class BilibiliAutoForward {
 
   handleMessage({ chatKey, text, segments = null, messageId = null, isSelf = false } = {}) {
     const cfg = normalizeConfig(this.getConfig());
-    if (!cfg.enabled || isSelf || !chatKey || (!cfg.allowPrivate && String(chatKey).startsWith('private:'))) return;
+    if (!cfg.enabled || isSelf || !chatKey || !this.isChatAllowed(chatKey, cfg)) return;
     const trimmed = String(text || '').trim();
     const searchMatch = trimmed.match(/^(?:搜(?:一下)?|search)\s*(?:b站|bilibili)\s*[:：]?\s*(.+)$/i);
     if (searchMatch) { this.searchAndReply(String(chatKey), searchMatch[1], cfg).catch(() => {}); return; }
