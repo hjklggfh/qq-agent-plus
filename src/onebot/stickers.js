@@ -187,21 +187,27 @@ function stripDisplayForms(text) {
   return forms;
 }
 
-function matchStickerByForms(visible, raw, normalize = (value) => String(value || '').trim().toLowerCase()) {
+function normalizeStickerLabel(value, simplified = false) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return '';
+  return (simplified ? toSimplifiedText(trimmed) : trimmed).toLowerCase();
+}
+
+function matchStickerByForms(visible, raw, simplified = false) {
   const forms = stripDisplayForms(raw);
   for (const form of forms) {
-    const label = normalize(form);
+    const label = normalizeStickerLabel(form, simplified);
     if (!label) continue;
     // ① 备注精确相等
     const exact = visible.filter((entry) =>
-      [entry.desc, entry.localNote].some((value) => normalize(value) === label));
+      [entry.desc, entry.localNote].some((value) => normalizeStickerLabel(value, simplified) === label));
     if (exact.length === 1) return exact[0];
     if (exact.length > 1) continue;   // 同级重名：换一种形态再试，仍不行就 null（宁缺勿错）
     if (label.length < 2) continue;
     // ①.5 备注以查询开头（只取前缀唯一命中，避免其他图备注中夹带该词导致主图被误判重名）
     const noteStartsWith = visible.filter((entry) =>
       [entry.desc, entry.localNote].some((value) => {
-        const text = normalize(value);
+        const text = normalizeStickerLabel(value, simplified);
         return text.length > 0 && text.startsWith(label);
       }));
     if (noteStartsWith.length === 1) return noteStartsWith[0];
@@ -209,7 +215,7 @@ function matchStickerByForms(visible, raw, normalize = (value) => String(value |
     // ② 备注包含查询（"只记得半句"）
     const noteHasQuery = visible.filter((entry) =>
       [entry.desc, entry.localNote].some((value) => {
-        const text = normalize(value);
+        const text = normalizeStickerLabel(value, simplified);
         return text.length > 0 && text.includes(label);
       }));
     if (noteHasQuery.length === 1) return noteHasQuery[0];
@@ -217,7 +223,7 @@ function matchStickerByForms(visible, raw, normalize = (value) => String(value |
     // ③ 查询包含备注（模型附带了多余的字，但不要短备注吞掉长查询：本级只认"备注被查询包住"）
     const queryHasNote = visible.filter((entry) =>
       [entry.desc, entry.localNote].some((value) => {
-        const text = normalize(value);
+        const text = normalizeStickerLabel(value, simplified);
         return text.length >= 2 && label.includes(text);
       }));
     if (queryHasNote.length === 1) return queryHasNote[0];
@@ -225,7 +231,7 @@ function matchStickerByForms(visible, raw, normalize = (value) => String(value |
     // ④ 标签（最弱一级，仅在前面都没命中时才用）
     const tagHit = visible.filter((entry) =>
       (Array.isArray(entry.tags) ? entry.tags : []).some((value) => {
-        const text = normalize(value);
+        const text = normalizeStickerLabel(value, simplified);
         return text.length > 0 && (text.includes(label) || label.includes(text));
       }));
     if (tagHit.length === 1) return tagHit[0];
@@ -263,20 +269,18 @@ export function findSticker(entries, ref) {
   // 分级匹配（Issue #17）：备注命中优先于标签，且只在"同一级内"要求唯一。
   // 旧实现把 tags 与备注同池、双向包含，短标签擦边会把真正的备注命中一起否决 → 明明库里有却报找不到。
   // 形态阶梯由长到短地试：先按原文，再逐段剥掉展示性后缀（整行粘贴时靠这一步还原备注名）。
-  const matched = matchStickerByForms(visible, raw);
+  const matched = matchStickerByForms(visible, raw, false);
   if (matched) return matched;
   // 兜底：繁转简后再查一轮（解决模型把备注里某字写成繁体导致失配，例如 愛莉希雅 vs 爱莉希雅）
-  const simplifiedNormalize = (value) => toSimplifiedText(String(value || '').trim()).toLowerCase();
-  const rawSimplified = simplifiedNormalize(raw);
-  const anyDiff = rawSimplified !== raw.toLowerCase()
+  const anyDiff = normalizeStickerLabel(raw, true) !== raw.toLowerCase()
     || visible.some((entry) =>
       [entry.desc, entry.localNote, ...(Array.isArray(entry.tags) ? entry.tags : [])]
         .some((v) => {
           const s = String(v || '').trim();
-          return s && simplifiedNormalize(s) !== s.toLowerCase();
+          return s && normalizeStickerLabel(s, true) !== s.toLowerCase();
         }));
   if (!anyDiff) return null;
-  return matchStickerByForms(visible, raw, simplifiedNormalize);
+  return matchStickerByForms(visible, raw, true);
 }
 
 export function formatStickerList(entries, query = '', limit = 48) {
