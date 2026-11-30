@@ -869,6 +869,7 @@ test('功能与群权限中心：双视角切换、直接开关、范围抽屉�
       features: PUBLIC_FEATURES.map((f) => ({
         ...f,
         enabled: f.id === 'bilibili' ? biliEnabled : f.id === 'haigui-tang' ? false : f.defaultEnabled === true,
+        warnings: f.id === 'haigui-tang' ? ['总开关已关闭，已授权的 1 个会话暂不生效'] : [],
         scopeSummary: f.id === 'bilibili'
           ? { mode: 'follow-groups-private-bool', groupMode: 'all', allowedGroups: [], deniedGroups: biliDenied, privateMode: 'bool', allowPrivate: false, allowedPrivate: [], deniedPrivate: [] }
           : f.id === 'haigui-tang'
@@ -951,23 +952,44 @@ test('功能与群权限中心：双视角切换、直接开关、范围抽屉�
     assert.equal(applied.at(-1).featureId, 'bilibili');
     assert.equal(applied.at(-1).enabled, false);
 
-    // 2) 展开范围抽屉、验证真实群名显示，并验证静默轮询不关闭抽屉
+    // 2) 验证卡片展示后端 warnings；展开范围抽屉、测试 all <-> allowlist 勾选同步、真实群名、静默轮询与保存提示
+    const htCard = [...doc.querySelectorAll('.feature-center-card')].find((c) => c.dataset.featureCard === 'haigui-tang');
+    assert.ok(htCard, '应渲染海龟汤卡片');
+    assert.match(htCard.textContent, /总开关已关闭，已授权的 1 个会话暂不生效/, '卡片应展示后端返回的 warnings');
+
     doc.querySelector('[data-feature-scope-toggle="bilibili"]').click();
     await settle(60);
     assert.ok(doc.querySelector('.fc-scope-drawer[data-scope-feature="bilibili"]'));
     assert.match(doc.querySelector('.fc-scope-drawer').textContent, /测试大群/);
+    // 从 all 切到 allowlist 仅勾选基础聊天已放行群，再切回 all 恢复全选不产生误排除
+    const allowlistRadio = doc.querySelector('input[name="fc-scope-mode-bilibili"][value="allowlist"]');
+    allowlistRadio.checked = true;
+    allowlistRadio.dispatchEvent(new window.Event('change'));
+    assert.equal(doc.querySelector('.fc-scope-group-cb[value="100001"]').checked, true);
+    const allRadio = doc.querySelector('input[name="fc-scope-mode-bilibili"][value="all"]');
+    allRadio.checked = true;
+    allRadio.dispatchEvent(new window.Event('change'));
+    assert.equal(doc.querySelector('.fc-scope-group-cb[value="100001"]').checked, true);
+
     await vm.runInContext('loadFeatureCenter({ quiet: true })', ctx);
     await settle(40);
     assert.ok(doc.querySelector('.fc-scope-drawer[data-scope-feature="bilibili"]'), '静默轮询不应收起已展开的范围抽屉');
     doc.querySelector('.fc-scope-save').click();
     await settle(50);
     assert.equal(applied.at(-1).action, 'feature-scope');
+    assert.match(doc.querySelector('.fc-scope-drawer[data-scope-feature="bilibili"] .fc-scope-result').textContent, /已保存并立即生效/);
 
-    // 3) 切换至「按群 / 会话管理」逐群详情：看到真实群名 + 未生效原因 + 修改行为参数 + 静默轮询不冲掉脏表单
+    // 3) 切换至「按群 / 会话管理」逐群详情：搜索框原地过滤不销毁输入框（防 IME 中断）、看到真实群名 + 未生效原因 + 行为参数保存提示
     doc.querySelector('[data-fc-view="chats"]').click();
     await settle(60);
     assert.match(doc.querySelector('#fc-chat-list').textContent, /测试大群/);
     assert.match(doc.querySelector('#fc-chat-detail').textContent, /未生效：总开关已关/);
+    const chatSearchBefore = doc.querySelector('#fc-chat-search');
+    chatSearchBefore.value = '测试';
+    chatSearchBefore.dispatchEvent(new window.Event('input'));
+    assert.equal(doc.querySelector('#fc-chat-search'), chatSearchBefore, '侧栏搜索不应销毁重建输入框');
+    chatSearchBefore.value = '';
+    chatSearchBefore.dispatchEvent(new window.Event('input'));
 
     const convSel = doc.querySelector('#fc-beh-conv');
     convSel.value = 'lifecycle';
@@ -979,10 +1001,17 @@ test('功能与群权限中心：双视角切换、直接开关、范围抽屉�
     await settle(50);
     assert.equal(applied.at(-1).action, 'chat-behavior');
     assert.equal(applied.at(-1).behavior.conversationMode, 'lifecycle');
+    assert.match(doc.querySelector('#fc-behavior-result').textContent, /已应用/);
 
-    // 4) 切换至「群权限总览矩阵」并点击单元格即时切换
+    // 4) 切换至「群权限总览矩阵」：搜索框不重建、点击单元格即时切换并展示最新提示
     doc.querySelector('[data-chat-mode="matrix"]').click();
     await settle(50);
+    const matrixSearchBefore = doc.querySelector('#fc-matrix-search');
+    matrixSearchBefore.value = '测试';
+    matrixSearchBefore.dispatchEvent(new window.Event('input'));
+    assert.equal(doc.querySelector('#fc-matrix-search'), matrixSearchBefore, '矩阵搜索不应销毁重建输入框');
+    matrixSearchBefore.value = '';
+    matrixSearchBefore.dispatchEvent(new window.Event('input'));
     const cell = doc.querySelector('[data-matrix-chat="group:100001"][data-matrix-feature="bilibili"]');
     assert.ok(cell, '矩阵应渲染 group:100001 的 B 站单元格');
     cell.click();
@@ -990,6 +1019,7 @@ test('功能与群权限中心：双视角切换、直接开关、范围抽屉�
     assert.equal(applied.at(-1).action, 'chat-feature');
     assert.equal(applied.at(-1).featureId, 'bilibili');
     assert.equal(applied.at(-1).enabled, false);
+    assert.match(doc.querySelector('#fc-matrix-note').textContent, /已应用/);
 
     assert.deepEqual(errors, []);
   } finally { window.happyDOM?.abort?.(); }

@@ -33,16 +33,18 @@ function featureMeta(id) {
   return FEATURE_CATALOG.find((item) => item.id === id);
 }
 
-function fallbackFeatureStatus(chat, feature) {
+function fallbackFeatureStatus(chat, feature, featuresById = null) {
   const s = feature?.scopeSummary;
   const globalEnabled = feature?.hasGlobalToggle === false ? true : feature?.enabled === true;
+  const parentFeatureId = feature?.id === 'jm-rank-push' ? 'jm' : '';
+  const parentEnabled = parentFeatureId ? (featuresById?.get(parentFeatureId)?.enabled === true) : true;
   const baseAllowed = chat.base.allowed;
   const baseDenied = chat.base.denied;
   if (!s) {
-    return { applicable: false, granted: false, effective: false, globalEnabled, baseAllowed, baseDenied, source: 'none', privateGlobalControlled: false, reasons: [] };
+    return { applicable: false, granted: false, effective: false, globalEnabled, parentEnabled, parentFeatureId, baseAllowed, baseDenied, source: 'none', privateGlobalControlled: false, reasons: [] };
   }
   if (chat.kind === 'private' && s.privateMode === 'unsupported') {
-    return { applicable: false, granted: false, effective: false, globalEnabled, baseAllowed, baseDenied, source: 'unsupported', privateGlobalControlled: false, reasons: ['unsupported-private'] };
+    return { applicable: false, granted: false, effective: false, globalEnabled, parentEnabled, parentFeatureId, baseAllowed, baseDenied, source: 'unsupported', privateGlobalControlled: false, reasons: ['unsupported-private'] };
   }
   let granted = false;
   let source = 'none';
@@ -75,6 +77,7 @@ function fallbackFeatureStatus(chat, feature) {
   const reasons = [];
   if (baseDenied) reasons.push('base-denied');
   else if (!baseAllowed) reasons.push('base-not-allowed');
+  if (!parentEnabled) reasons.push('parent-disabled');
   if (!globalEnabled) reasons.push('global-disabled');
   if (!granted) {
     if (source === 'denied' || source === 'jm-override-deny') reasons.push('feature-denied');
@@ -84,8 +87,10 @@ function fallbackFeatureStatus(chat, feature) {
   return {
     applicable: true,
     granted,
-    effective: granted && globalEnabled && baseAllowed,
+    effective: granted && globalEnabled && parentEnabled && baseAllowed,
     globalEnabled,
+    parentEnabled,
+    parentFeatureId,
     baseAllowed,
     baseDenied,
     source,
@@ -96,7 +101,7 @@ function fallbackFeatureStatus(chat, feature) {
 
 function chatFeatureState(chat, featureId, featuresById) {
   if (chat.features && Object.hasOwn(chat.features, featureId)) return chat.features[featureId];
-  return fallbackFeatureStatus(chat, featuresById.get(featureId));
+  return fallbackFeatureStatus(chat, featuresById.get(featureId), featuresById);
 }
 
 function renderStatusPill(status) {
@@ -104,6 +109,10 @@ function renderStatusPill(status) {
   if (status.effective) return '<span class="fc-pill fc-pill-ok">已生效</span>';
   if (status.granted) {
     const why = [];
+    if (status.parentEnabled === false || (status.reasons || []).includes('parent-disabled')) {
+      const parentName = status.parentFeatureId ? (featureMeta(status.parentFeatureId)?.shortName || status.parentFeatureId) : '父功能';
+      why.push(`${parentName}总开关已关`);
+    }
     if (!status.globalEnabled) why.push('总开关已关');
     if (status.baseDenied) why.push('已被黑名单屏蔽');
     else if (!status.baseAllowed) why.push('基础聊天未放行');
@@ -238,6 +247,8 @@ function renderChatDetailPanel(chat, featuresById, access) {
     const meta = featureMeta(fid);
     const st = chatFeatureState(chat, fid, featuresById, access);
     const srcText = SOURCE_LABELS[st.source] || '';
+    const needParentFix = st.granted && st.parentEnabled === false && Boolean(st.parentFeatureId);
+    const parentLabel = st.parentFeatureId ? (featureMeta(st.parentFeatureId)?.shortName || st.parentFeatureId) : '父功能';
     const needGlobalFix = st.granted && !st.globalEnabled && meta?.hasGlobalToggle !== false;
     const needBaseFix = st.granted && !st.baseAllowed && !st.baseDenied;
     return `<div class="fc-chat-feat-row" data-feature-row="${esc(fid)}">
@@ -250,6 +261,7 @@ function renderChatDetailPanel(chat, featuresById, access) {
         <small class="muted">${esc(meta?.description || '')}${isGlobalPrivate ? '（此项为全局私聊开关，影响所有允许私聊的好友）' : ''}</small>
       </div>
       <div class="fc-chat-feat-actions">
+        ${needParentFix ? `<button type="button" class="btn btn-small" data-quick-global-enable="${esc(st.parentFeatureId)}">开启${esc(parentLabel)}总开关</button>` : ''}
         ${needGlobalFix ? `<button type="button" class="btn btn-small" data-quick-global-enable="${esc(fid)}">开启总开关</button>` : ''}
         ${needBaseFix ? `<button type="button" class="btn btn-small" data-quick-base-allow="${esc(chat.key)}">放行基础聊天</button>` : ''}
         <button type="button" class="btn btn-small" data-feature-open="${esc(fid)}">高级</button>
@@ -318,28 +330,8 @@ function renderChatDetailPanel(chat, featuresById, access) {
   </div>`;
 }
 
-function renderMatrixView(allGroups, featuresById, access) {
-  const q = state.featureCenterChatQuery.trim().toLowerCase();
-  const filtered = allGroups.filter((g) => {
-    if (state.featureCenterMatrixOnlyAllowed && !g.base.allowed) return false;
-    return !q || `${g.name} ${g.id}`.toLowerCase().includes(q);
-  });
-
-  const cols = SCOPED_FEATURE_IDS.map((fid) => {
-    const meta = featureMeta(fid);
-    const live = featuresById.get(fid);
-    const on = meta?.hasGlobalToggle === false ? true : live?.enabled === true;
-    return { id: fid, shortName: meta?.shortName || meta?.name || fid, name: meta?.name || fid, globalOn: on };
-  });
-
-  const headerCells = cols.map((col) =>
-    `<th title="${esc(`${col.name}（总开关：${col.globalOn ? '已开启' : '已关闭'}）`)}">
-      <span class="fc-col-dot ${col.globalOn ? 'on' : 'off'}"></span>
-      <span>${esc(col.shortName)}</span>
-    </th>`
-  ).join('');
-
-  const rowsHtml = filtered.map((g) => {
+function renderMatrixRowsHtml(filtered, cols, featuresById, access) {
+  return filtered.map((g) => {
     const baseCell = g.base.denied
       ? `<button type="button" class="fc-cell-btn is-denied" data-matrix-base="${esc(g.key)}" data-next="undeny" title="已被黑名单(deny)屏蔽，点击移出黑名单">✕</button>`
       : g.base.allowed
@@ -364,7 +356,31 @@ function renderMatrixView(allGroups, featuresById, access) {
       <td>${baseCell}</td>
       ${featCells}
     </tr>`;
-  }).join('');
+  }).join('') || '<tr><td colspan="15" class="muted" style="text-align:center;padding:18px">没有匹配的群聊</td></tr>';
+}
+
+function renderMatrixView(allGroups, featuresById, access) {
+  const q = state.featureCenterChatQuery.trim().toLowerCase();
+  const filtered = allGroups.filter((g) => {
+    if (state.featureCenterMatrixOnlyAllowed && !g.base.allowed) return false;
+    return !q || `${g.name} ${g.id}`.toLowerCase().includes(q);
+  });
+
+  const cols = SCOPED_FEATURE_IDS.map((fid) => {
+    const meta = featureMeta(fid);
+    const live = featuresById.get(fid);
+    const on = meta?.hasGlobalToggle === false ? true : live?.enabled === true;
+    return { id: fid, shortName: meta?.shortName || meta?.name || fid, name: meta?.name || fid, globalOn: on };
+  });
+
+  const headerCells = cols.map((col) =>
+    `<th title="${esc(`${col.name}（总开关：${col.globalOn ? '已开启' : '已关闭'}）`)}">
+      <span class="fc-col-dot ${col.globalOn ? 'on' : 'off'}"></span>
+      <span>${esc(col.shortName)}</span>
+    </th>`
+  ).join('');
+
+  const rowsHtml = renderMatrixRowsHtml(filtered, cols, featuresById, access);
 
   return `<div class="fc-matrix-panel">
     <div class="fc-matrix-bar">
@@ -375,8 +391,8 @@ function renderMatrixView(allGroups, featuresById, access) {
     <p id="fc-matrix-note" class="hint" role="status" style="margin:4px 0 8px">点击任意单元格即时切换该群权限；点击群名可进入完整详情与行为参数页。</p>
     <div class="fc-matrix-wrap">
       <table class="fc-matrix-table">
-        <thead><tr><th class="fc-matrix-sticky">群聊（${filtered.length}）</th><th>基础聊天</th>${headerCells}</tr></thead>
-        <tbody>${rowsHtml || '<tr><td colspan="15" class="muted" style="text-align:center;padding:18px">没有匹配的群聊</td></tr>'}</tbody>
+        <thead><tr><th class="fc-matrix-sticky" id="fc-matrix-group-th">群聊（${filtered.length}）</th><th>基础聊天</th>${headerCells}</tr></thead>
+        <tbody id="fc-matrix-tbody">${rowsHtml}</tbody>
       </table>
     </div>
   </div>`;
@@ -486,13 +502,14 @@ function bindBehaviorForm(container, chat, applyAction) {
           privacy: card.querySelector('#fc-beh-cc-privacy')?.checked === true
         };
       }
-      state.featureCenterBehaviorDirty = false;
       const res = await applyAction({ action: 'chat-behavior', target: chat.key, behavior });
-      if (resultEl) resultEl.textContent = res?.note || '行为参数已保存';
+      state.featureCenterBehaviorDirty = false;
+      const liveResult = container.querySelector('#fc-behavior-result');
+      if (liveResult) liveResult.textContent = res?.note || '行为参数已保存';
     } catch (error) {
       if (resultEl) resultEl.textContent = `保存失败：${error.message}`;
     } finally {
-      btn.disabled = false;
+      if (btn.isConnected) btn.disabled = false;
     }
   });
 
@@ -507,14 +524,46 @@ function bindBehaviorForm(container, chat, applyAction) {
         pixivRatings: 'inherit',
         crossChat: 'inherit'
       };
-      state.featureCenterBehaviorDirty = false;
       const res = await applyAction({ action: 'chat-behavior', target: chat.key, behavior });
-      if (resultEl) resultEl.textContent = res?.note || '已恢复为跟随全局默认';
+      state.featureCenterBehaviorDirty = false;
+      const liveResult = container.querySelector('#fc-behavior-result');
+      if (liveResult) liveResult.textContent = res?.note || '已恢复为跟随全局默认';
     } catch (error) {
       if (resultEl) resultEl.textContent = `恢复失败：${error.message}`;
     } finally {
-      btn.disabled = false;
+      if (btn.isConnected) btn.disabled = false;
     }
+  });
+}
+
+function renderChatListRowsHtml(chats, selectedKey) {
+  return chats.map((c) => `<button type="button" class="fc-chat-row ${c.key === selectedKey ? 'selected' : ''}" data-select-chat="${esc(c.key)}">
+    <div class="fc-chat-row-top">
+      <strong title="${esc(c.name)}">${esc(c.name)}</strong>
+      ${c.base.denied
+        ? '<span class="fc-dot danger" title="黑名单屏蔽"></span>'
+        : c.base.allowed
+          ? '<span class="fc-dot ok" title="基础聊天已放行"></span>'
+          : '<span class="fc-dot off" title="基础聊天未放行"></span>'}
+    </div>
+    <div class="fc-chat-row-meta">
+      <span>${c.kind === 'group' ? '群' : '私'} ${esc(c.id)}</span>
+      <span>${c.enabledFeatureCount} 项生效${c.attentionCount ? ` · <b class="fc-warn-text">${c.attentionCount} 未生效</b>` : ''}</span>
+    </div>
+  </button>`).join('') || '<div class="muted" style="padding:12px">没有匹配的会话，可在上方手动添加群号或 QQ 号。</div>';
+}
+
+function filterChatsForSidebar(allChats) {
+  const f = state.featureCenterChatFilter;
+  const q = state.featureCenterChatQuery.trim().toLowerCase();
+  return allChats.filter((c) => {
+    if (state.featureCenterChatKind === 'group' && c.kind !== 'group') return false;
+    if (state.featureCenterChatKind === 'private' && c.kind !== 'private') return false;
+    if (f === 'allowed' && !c.base.allowed) return false;
+    if (f === 'unallowed' && (c.base.allowed || c.base.denied)) return false;
+    if (f === 'denied' && !c.base.denied) return false;
+    if (f === 'attention' && !c.attentionCount) return false;
+    return !q || `${c.name} ${c.id} ${c.key}`.toLowerCase().includes(q);
   });
 }
 
@@ -526,6 +575,10 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
   const allChats = buildUnifiedChatDirectory(access);
   const allGroups = allChats.filter((c) => c.kind === 'group');
   const allPrivates = allChats.filter((c) => c.kind === 'private');
+  const setLiveText = (selector, text) => {
+    const el = container.querySelector(selector);
+    if (el) el.textContent = text;
+  };
 
   const prevMatrixWrap = container.querySelector('.fc-matrix-wrap');
   const prevScrollLeft = prevMatrixWrap?.scrollLeft || 0;
@@ -533,17 +586,7 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
 
   const mode = state.featureCenterChatMode === 'matrix' ? 'matrix' : 'detail';
 
-  const filteredChats = allChats.filter((c) => {
-    if (state.featureCenterChatKind === 'group' && c.kind !== 'group') return false;
-    if (state.featureCenterChatKind === 'private' && c.kind !== 'private') return false;
-    const f = state.featureCenterChatFilter;
-    if (f === 'allowed' && !c.base.allowed) return false;
-    if (f === 'unallowed' && (c.base.allowed || c.base.denied)) return false;
-    if (f === 'denied' && !c.base.denied) return false;
-    if (f === 'attention' && !c.attentionCount) return false;
-    const q = state.featureCenterChatQuery.trim().toLowerCase();
-    return !q || `${c.name} ${c.id} ${c.key}`.toLowerCase().includes(q);
-  });
+  const filteredChats = filterChatsForSidebar(allChats);
 
   let selectedChat = allChats.find((c) => c.key === state.featureCenterSelectedChat) || null;
   if (!selectedChat || (mode === 'detail' && filteredChats.length && !filteredChats.some((c) => c.key === selectedChat.key))) {
@@ -587,20 +630,7 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
               <button type="button" class="btn btn-small" id="fc-chat-manual-add">+</button>
             </div>
             <div class="fc-chat-list" id="fc-chat-list">
-              ${filteredChats.map((c) => `<button type="button" class="fc-chat-row ${c.key === selectedChat?.key ? 'selected' : ''}" data-select-chat="${esc(c.key)}">
-                <div class="fc-chat-row-top">
-                  <strong title="${esc(c.name)}">${esc(c.name)}</strong>
-                  ${c.base.denied
-                    ? '<span class="fc-dot danger" title="黑名单屏蔽"></span>'
-                    : c.base.allowed
-                      ? '<span class="fc-dot ok" title="基础聊天已放行"></span>'
-                      : '<span class="fc-dot off" title="基础聊天未放行"></span>'}
-                </div>
-                <div class="fc-chat-row-meta">
-                  <span>${c.kind === 'group' ? '群' : '私'} ${esc(c.id)}</span>
-                  <span>${c.enabledFeatureCount} 项生效${c.attentionCount ? ` · <b class="fc-warn-text">${c.attentionCount} 未生效</b>` : ''}</span>
-                </div>
-              </button>`).join('') || '<div class="muted" style="padding:12px">没有匹配的会话，可在上方手动添加群号或 QQ 号。</div>'}
+              ${renderChatListRowsHtml(filteredChats, selectedChat?.key || '')}
             </div>
           </aside>
           <div class="fc-chat-detail" id="fc-chat-detail">
@@ -627,15 +657,41 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
   });
 
   if (mode === 'matrix') {
-    container.querySelector('#fc-matrix-search')?.addEventListener('input', (e) => {
-      state.featureCenterChatQuery = e.target.value;
-      onRerender();
-      const input = container.querySelector('#fc-matrix-search');
-      if (input) { input.focus(); input.setSelectionRange?.(input.value.length, input.value.length); }
+    const cols = SCOPED_FEATURE_IDS.map((fid) => {
+      const meta = featureMeta(fid);
+      const live = featuresById.get(fid);
+      const on = meta?.hasGlobalToggle === false ? true : live?.enabled === true;
+      return { id: fid, shortName: meta?.shortName || meta?.name || fid, name: meta?.name || fid, globalOn: on };
     });
+    const updateMatrixBody = () => {
+      const q = state.featureCenterChatQuery.trim().toLowerCase();
+      const matched = allGroups.filter((g) => {
+        if (state.featureCenterMatrixOnlyAllowed && !g.base.allowed) return false;
+        return !q || `${g.name} ${g.id}`.toLowerCase().includes(q);
+      });
+      const tbody = container.querySelector('#fc-matrix-tbody');
+      if (tbody) tbody.innerHTML = renderMatrixRowsHtml(matched, cols, featuresById, access);
+      const th = container.querySelector('#fc-matrix-group-th');
+      if (th) th.textContent = `群聊（${matched.length}）`;
+    };
+    const matrixSearch = container.querySelector('#fc-matrix-search');
+    if (matrixSearch) {
+      let composing = false;
+      matrixSearch.addEventListener('compositionstart', () => { composing = true; });
+      matrixSearch.addEventListener('compositionend', (e) => {
+        composing = false;
+        state.featureCenterChatQuery = e.target.value;
+        updateMatrixBody();
+      });
+      matrixSearch.addEventListener('input', (e) => {
+        state.featureCenterChatQuery = e.target.value;
+        if (composing || e.isComposing) return;
+        updateMatrixBody();
+      });
+    }
     container.querySelector('#fc-matrix-only-allowed')?.addEventListener('change', (e) => {
       state.featureCenterMatrixOnlyAllowed = e.target.checked;
-      onRerender();
+      updateMatrixBody();
     });
     container.querySelector('.fc-matrix-wrap')?.addEventListener('click', async (event) => {
       const openBtn = event.target.closest('[data-matrix-open-detail]');
@@ -651,20 +707,18 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
       const baseBtn = event.target.closest('[data-matrix-base]');
       if (baseBtn) {
         baseBtn.disabled = true;
-        const note = container.querySelector('#fc-matrix-note');
         try {
           const res = await applyAction({ action: 'base-chat', target: baseBtn.dataset.matrixBase, mode: baseBtn.dataset.next });
-          if (note) note.textContent = res?.note || '基础聊天状态已更新';
+          setLiveText('#fc-matrix-note', res?.note || '基础聊天状态已更新');
         } catch (error) {
-          if (note) note.textContent = `操作失败：${error.message}`;
-          baseBtn.disabled = false;
+          setLiveText('#fc-matrix-note', `操作失败：${error.message}`);
+          if (baseBtn.isConnected) baseBtn.disabled = false;
         }
         return;
       }
       const cellBtn = event.target.closest('[data-matrix-chat]');
       if (cellBtn) {
         cellBtn.disabled = true;
-        const note = container.querySelector('#fc-matrix-note');
         const nextEnabled = cellBtn.dataset.granted !== '1';
         try {
           const res = await applyAction({
@@ -673,10 +727,10 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
             featureId: cellBtn.dataset.matrixFeature,
             enabled: nextEnabled
           });
-          if (note) note.textContent = res?.note || '权限已更新';
+          setLiveText('#fc-matrix-note', res?.note || '权限已更新');
         } catch (error) {
-          if (note) note.textContent = `操作失败：${error.message}`;
-          cellBtn.disabled = false;
+          setLiveText('#fc-matrix-note', `操作失败：${error.message}`);
+          if (cellBtn.isConnected) cellBtn.disabled = false;
         }
       }
     });
@@ -692,12 +746,34 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
       onRerender();
     });
   });
-  container.querySelector('#fc-chat-search')?.addEventListener('input', (e) => {
-    state.featureCenterChatQuery = e.target.value;
+  const chatListEl = container.querySelector('#fc-chat-list');
+  chatListEl?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-select-chat]');
+    if (!btn) return;
+    state.featureCenterSelectedChat = btn.dataset.selectChat;
+    state.featureCenterMobileDetail = true;
+    state.featureCenterBehaviorDirty = false;
     onRerender();
-    const input = container.querySelector('#fc-chat-search');
-    if (input) { input.focus(); input.setSelectionRange?.(input.value.length, input.value.length); }
   });
+  const updateSidebarList = () => {
+    if (!chatListEl) return;
+    chatListEl.innerHTML = renderChatListRowsHtml(filterChatsForSidebar(allChats), state.featureCenterSelectedChat);
+  };
+  const chatSearch = container.querySelector('#fc-chat-search');
+  if (chatSearch) {
+    let composing = false;
+    chatSearch.addEventListener('compositionstart', () => { composing = true; });
+    chatSearch.addEventListener('compositionend', (e) => {
+      composing = false;
+      state.featureCenterChatQuery = e.target.value;
+      updateSidebarList();
+    });
+    chatSearch.addEventListener('input', (e) => {
+      state.featureCenterChatQuery = e.target.value;
+      if (composing || e.isComposing) return;
+      updateSidebarList();
+    });
+  }
   container.querySelector('#fc-chat-filter')?.addEventListener('change', (e) => {
     state.featureCenterChatFilter = e.target.value;
     onRerender();
@@ -705,9 +781,8 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
   container.querySelector('#fc-chat-manual-add')?.addEventListener('click', () => {
     const kind = container.querySelector('#fc-chat-manual-kind')?.value || 'group';
     const id = String(container.querySelector('#fc-chat-manual-id')?.value || '').trim();
-    const note = container.querySelector('#fc-detail-note');
     if (!/^\d{5,15}$/.test(id)) {
-      if (note) note.textContent = '请输入 5 到 15 位数字群号或 QQ 号';
+      setLiveText('#fc-detail-note', '请输入 5 到 15 位数字群号或 QQ 号');
       return;
     }
     const key = `${kind}:${id}`;
@@ -720,14 +795,6 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
     state.featureCenterBehaviorDirty = false;
     onRerender();
   });
-  container.querySelectorAll('[data-select-chat]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.featureCenterSelectedChat = btn.dataset.selectChat;
-      state.featureCenterMobileDetail = true;
-      state.featureCenterBehaviorDirty = false;
-      onRerender();
-    });
-  });
   container.querySelector('#fc-mobile-back-chats')?.addEventListener('click', () => {
     state.featureCenterMobileDetail = false;
     onRerender();
@@ -735,17 +802,16 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
 
   if (!selectedChat) return;
 
-  const detailNote = container.querySelector('#fc-detail-note');
   container.querySelector('#fc-detail-base-allow')?.addEventListener('change', async (e) => {
     const cb = e.currentTarget;
     cb.disabled = true;
     try {
       const res = await applyAction({ action: 'base-chat', target: cb.dataset.target, mode: cb.checked ? 'allow' : 'disallow' });
-      if (detailNote) detailNote.textContent = res?.note || '已更新';
+      setLiveText('#fc-detail-note', res?.note || '已更新');
     } catch (error) {
       cb.checked = !cb.checked;
       cb.disabled = false;
-      if (detailNote) detailNote.textContent = `操作失败：${error.message}`;
+      setLiveText('#fc-detail-note', `操作失败：${error.message}`);
     }
   });
 
@@ -758,10 +824,10 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
     btn.disabled = true;
     try {
       const res = await applyAction({ action: 'base-chat', target: btn.dataset.target, mode: isDenied ? 'undeny' : 'deny' });
-      if (detailNote) detailNote.textContent = res?.note || '已更新';
+      setLiveText('#fc-detail-note', res?.note || '已更新');
     } catch (error) {
       btn.disabled = false;
-      if (detailNote) detailNote.textContent = `操作失败：${error.message}`;
+      setLiveText('#fc-detail-note', `操作失败：${error.message}`);
     }
   });
 
@@ -788,11 +854,11 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
           confirm: !isPrivate && modeVal === 'continue'
         })
       });
-      if (detailNote) detailNote.textContent = `${chatKey} 运行模式已切换为 ${modeVal}`;
+      setLiveText('#fc-detail-note', `${chatKey} 运行模式已切换为 ${modeVal}`);
       onRerender(true);
     } catch (error) {
       sel.disabled = false;
-      if (detailNote) detailNote.textContent = `切换运行模式失败：${error.message}`;
+      setLiveText('#fc-detail-note', `切换运行模式失败：${error.message}`);
     }
   });
 
@@ -806,11 +872,11 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
           featureId: cb.dataset.feature,
           enabled: cb.checked
         });
-        if (detailNote) detailNote.textContent = res?.note || '权限已更新';
+        setLiveText('#fc-detail-note', res?.note || '权限已更新');
       } catch (error) {
         cb.checked = !cb.checked;
         cb.disabled = false;
-        if (detailNote) detailNote.textContent = `更新失败：${error.message}`;
+        setLiveText('#fc-detail-note', `更新失败：${error.message}`);
       }
     });
   });
@@ -819,10 +885,11 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        await applyAction({ action: 'global-toggle', featureId: btn.dataset.quickGlobalEnable, enabled: true });
+        const res = await applyAction({ action: 'global-toggle', featureId: btn.dataset.quickGlobalEnable, enabled: true });
+        setLiveText('#fc-detail-note', res?.note || '总开关已开启');
       } catch (error) {
         btn.disabled = false;
-        if (detailNote) detailNote.textContent = `开启失败：${error.message}`;
+        setLiveText('#fc-detail-note', `开启失败：${error.message}`);
       }
     });
   });
@@ -831,10 +898,11 @@ function renderChatsWorkbench(container, data, { applyAction, openFeatureSetting
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        await applyAction({ action: 'base-chat', target: btn.dataset.quickBaseAllow, mode: 'allow' });
+        const res = await applyAction({ action: 'base-chat', target: btn.dataset.quickBaseAllow, mode: 'allow' });
+        setLiveText('#fc-detail-note', res?.note || '基础聊天已放行');
       } catch (error) {
         btn.disabled = false;
-        if (detailNote) detailNote.textContent = `放行失败：${error.message}`;
+        setLiveText('#fc-detail-note', `放行失败：${error.message}`);
       }
     });
   });

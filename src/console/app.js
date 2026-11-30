@@ -1240,6 +1240,13 @@ export function createApp({
     if (adminAccessCommand) {
       store.markRead(chatKey, [stored.id]);
       if (!canRunFunctions(chatKey) || orchestrator.paused || arrivedInactive) return;
+      const previousRecallPolicy = recallPolicyKey(cfgNow);
+      const previousIdentitySources = JSON.stringify({
+        allow: cfgNow.allow || {},
+        deny: cfgNow.deny || {},
+        allowAllWhenEmpty: cfgNow.allowAllWhenEmpty === true,
+        blocklist: cfgNow.blocklist || {}
+      });
       let reply;
       try {
         reply = executeAdminChatAccessCommand(adminAccessCommand, {
@@ -1247,6 +1254,7 @@ export function createApp({
           jmChatAllowed: (target) => jmFeature.isChatAllowed(target),
           jmConfiguredGroups: () => jmFeature.configuredGroups(),
           onChange: (feature, target) => {
+            enforceRecallPolicy(previousRecallPolicy);
             if (feature === '基础聊天') orchestrator.enforceChatControl(target);
             if (feature === '跑团' || feature === '总开关:trpg') orchestrator.enforceTrpgState();
             if (feature === '群搜图' || feature === '总开关:image-search') imageSearch.enforce();
@@ -1258,9 +1266,20 @@ export function createApp({
             if (feature === '群日报' || feature === 'JM推送' || String(feature).startsWith('总开关:')) {
               backgroundTasks.reconcile().catch(error => log('[background] 配置同步失败：', error?.message || error));
             }
+            const nextCfg = getConfig();
+            const identitySourcesChanged = JSON.stringify({
+              allow: nextCfg.allow || {},
+              deny: nextCfg.deny || {},
+              allowAllWhenEmpty: nextCfg.allowAllWhenEmpty === true,
+              blocklist: nextCfg.blocklist || {}
+            }) !== previousIdentitySources;
+            if (identityPilotEnabled(nextCfg) && identitySourcesChanged) {
+              syncIdentityPilot({ reindex: true, reconfigure: true })
+                .catch(error => log('[admin-chat-access] 同步统一身份库失败：', error?.message || error));
+            }
             auditWrite('admin-chat.access-update', target, { after: { feature, actorId: senderId } });
             emit('status', { configUpdated: true });
-            emit('chat-update', target);
+            emit('chat-update', target === 'global' ? '*' : target);
           }
         });
       } catch (error) {

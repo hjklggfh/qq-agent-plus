@@ -47,6 +47,7 @@ test('authenticated feature inventory coordinates live tasks and cleans all time
     assert.equal(first.tasks.find(item => item.id === 'reminders').state, 'waiting');
     assert.equal(first.tasks.find(item => item.id === 'daily-report').state, 'disabled');
     assert.equal(first.tasks.find(item => item.id === 'jm-rank-push').state, 'disabled');
+    assert.equal(first.tasks.find(item => item.id === 'jm-rank-push').featureId, 'jm-rank-push');
     const recovery = first.tasks.find(item => item.id === 'message-recovery');
     assert.equal(recovery.lastSuccessAt > 0, true, 'real startup recovery completed');
     assert.equal(recovery.nextRunAt > recovery.lastSuccessAt, true);

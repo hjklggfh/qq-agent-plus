@@ -321,3 +321,58 @@ test('HTTP /api/access-center/apply 鉴权、持久化、脱敏、不改 JM 旧�
     await app.stop();
   }
 });
+
+test('JM 私聊默认放行不污染 allowedChats；jm-rank-push 联动父开关 jm.enabled；范围补丁拒绝漏传静默清空', () => {
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.admin.ownerUin = '123456';
+  cfg.allow.groups = ['100001'];
+  cfg.allow.private = ['123456', '200001'];
+  cfg.jm.enabled = false;
+  cfg.jm.rankPushEnabled = true;
+  cfg.jm.rankPushChats = ['group:100001'];
+  cfg.haiguiTang.allowedChats = ['group:100001', 'private:200001'];
+
+  // 1) JM 大量好友 enabled=true 不会写入 allowedChats，仅保留被禁用的私聊
+  const jmScope = planFeatureScopePatch(cfg, 'jm', {
+    groupUpdates: [{ id: '100001', enabled: true }],
+    privateUpdates: [
+      ...Array.from({ length: 600 }, (_, i) => ({ id: String(1000000 + i), enabled: true })),
+      { id: '200001', enabled: false }
+    ]
+  }, { jmLegacyGroups: ['100001'] });
+  assert.deepEqual(jmScope.patch.jm.allowedChats, []);
+  assert.deepEqual(jmScope.patch.jm.deniedChats, ['private:200001']);
+
+  // 单私聊开启 JM 时仅清拒绝项，不向 allowedChats 写入冗余私聊
+  cfg.jm.deniedChats = ['private:200001'];
+  const jmPrivEnable = planChatFeaturePatch(cfg, 'private:200001', 'jm', true);
+  assert.deepEqual(jmPrivEnable.patch.jm.allowedChats, []);
+  assert.deepEqual(jmPrivEnable.patch.jm.deniedChats, []);
+
+  // 2) jm-rank-push 依赖父开关 jm.enabled：父开关关时未生效且带 parent-disabled 原因与告警
+  const rankStatus = evaluateChatFeature(cfg, 'group:100001', 'jm-rank-push');
+  assert.equal(rankStatus.granted, true);
+  assert.equal(rankStatus.globalEnabled, true);
+  assert.equal(rankStatus.parentEnabled, false);
+  assert.equal(rankStatus.parentFeatureId, 'jm');
+  assert.equal(rankStatus.effective, false);
+  assert.ok(rankStatus.reasons.includes('parent-disabled'));
+
+  const inv = buildFeatureInventory(cfg);
+  const rankCard = inv.find((f) => f.id === 'jm-rank-push');
+  assert.ok(rankCard.warnings.some((w) => w.includes('JM 禁漫下载')));
+
+  // 父开关开启后立即生效且告警消失
+  cfg.jm.enabled = true;
+  const rankStatusOn = evaluateChatFeature(cfg, 'group:100001', 'jm-rank-push');
+  assert.equal(rankStatusOn.effective, true);
+  assert.deepEqual(rankStatusOn.reasons, []);
+
+  // 3) planFeatureScopePatch 拒绝漏传字段静默清空，allowlist-chats 部分更新保留另一半
+  assert.throws(() => planFeatureScopePatch(cfg, 'group-digest', {}), /缺少群号列表/);
+  assert.throws(() => planFeatureScopePatch(cfg, 'haigui-tang', {}), /缺少会话白名单/);
+  assert.throws(() => planFeatureScopePatch(cfg, 'jm', {}), /缺少 JM 会话范围变更项/);
+  assert.throws(() => planFeatureScopePatch(cfg, 'bilibili', {}), /没有需要保存的会话范围变更/);
+  const partialHt = planFeatureScopePatch(cfg, 'haigui-tang', { allowedGroups: ['100002'] });
+  assert.deepEqual(partialHt.patch.haiguiTang.allowedChats, ['group:100002', 'private:200001']);
+});

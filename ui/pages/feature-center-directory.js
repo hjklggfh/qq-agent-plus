@@ -6,6 +6,7 @@ import { state } from '../core/state.js';
 const REASON_LABELS = {
   'base-denied': '已被基础黑名单屏蔽',
   'base-not-allowed': '基础聊天未放行',
+  'parent-disabled': '依赖的父功能总开关已关',
   'global-disabled': '功能总开关已关',
   'feature-denied': '本群已独立关闭',
   'not-in-allowlist': '不在功能白名单中',
@@ -333,6 +334,39 @@ function bindScopeEditor(drawer, feature, access, applyAction) {
     if (event.target.matches('.fc-scope-group-cb, .fc-scope-private-cb')) refreshCounts();
   });
 
+  if (s.mode === 'follow-groups-private-bool') {
+    const allowedSet = new Set(s.allowedGroups || []);
+    const deniedSet = new Set(s.deniedGroups || []);
+    const baseAllowedGroups = new Set(
+      buildUnifiedChatDirectory(access)
+        .filter((c) => c.kind === 'group' && c.base.allowed)
+        .map((c) => c.id)
+    );
+    drawer.querySelectorAll(`input[name="fc-scope-mode-${feature.id}"]`).forEach((radio) => {
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        const nextMode = radio.value === 'allowlist' ? 'allowlist' : 'all';
+        const groupCbs = [...drawer.querySelectorAll('.fc-scope-group-cb')];
+        for (const cb of groupCbs) {
+          if (nextMode === 'all') {
+            cb.checked = !deniedSet.has(cb.value);
+          } else if (allowedSet.size > 0) {
+            cb.checked = allowedSet.has(cb.value);
+          } else {
+            cb.checked = baseAllowedGroups.has(cb.value) && !deniedSet.has(cb.value);
+          }
+        }
+        refreshCounts();
+        const result = drawer.querySelector('.fc-scope-result');
+        if (result) {
+          result.textContent = nextMode === 'allowlist'
+            ? '已切换为仅白名单群模式，请核对勾选群后点击“保存范围”'
+            : '已切换为跟随全部允许群（仅排除未勾选群），点击“保存范围”生效';
+        }
+      });
+    });
+  }
+
   drawer.querySelectorAll('.fc-scope-manual-add').forEach((btn) => {
     btn.addEventListener('click', () => {
       const kind = btn.dataset.kind;
@@ -401,11 +435,12 @@ function bindScopeEditor(drawer, feature, access, applyAction) {
         }
       }
       await applyAction({ action: 'feature-scope', featureId: feature.id, scope });
-      if (result) result.textContent = '已保存并立即生效';
+      const liveResult = document.querySelector(`.fc-scope-drawer[data-scope-feature="${feature.id}"] .fc-scope-result`);
+      if (liveResult) liveResult.textContent = '已保存并立即生效';
     } catch (error) {
       if (result) result.textContent = `保存失败：${error.message}`;
     } finally {
-      btn.disabled = false;
+      if (btn.isConnected) btn.disabled = false;
     }
   });
 

@@ -133,9 +133,12 @@ test('管理员指令支持 美图/PID/B站/抖音/JM推送 及 功能 总开关
   assert.match(run('功能 关闭 group:100001 PID'), /已关闭/);
   assert.deepEqual(config.pixiv.deniedGroups, ['100001']);
 
-  // JM 推送仅群聊
+  // JM 推送仅群聊，且父开关 jm.enabled 关闭时明确提示
   assert.match(run('功能 开启 group:100001 JM推送'), /已开启/);
   assert.deepEqual(config.jm.rankPushChats, ['group:100001']);
+  config.jm.enabled = false;
+  config.jm.rankPushEnabled = true;
+  assert.match(run('功能 查看 group:100001'), /JM推送：已授权（JM总开关关闭）/);
   assert.match(run('功能 开启 private:200001 JM推送'), /无法为 private:200001 管理「JM推送」/);
 
   // 功能 总开关 列表 / 开启 / 关闭

@@ -115,6 +115,7 @@ function formatFeatureLine(cfg, target, label, featureId, options) {
     return `${label}：未授权`;
   }
   const inactive = [];
+  if (st.parentEnabled === false) inactive.push('JM总开关关闭');
   if (!st.globalEnabled) inactive.push('全局关闭');
   if (st.baseDenied) inactive.push('基础聊天已屏蔽');
   else if (!st.baseAllowed) inactive.push('基础聊天关闭');

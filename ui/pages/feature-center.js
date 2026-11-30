@@ -187,16 +187,23 @@ function renderBackgroundTasks(data) {
 
 function buildFeatureAttentionHints(feature, access, relevantTasks) {
   const hints = [];
-  if (relevantTasks.some(task => task.state === 'error')) hints.push('后台异常');
-  if (relevantTasks.some(task => task.needsReview)) hints.push('有发送结果待核对');
+  const pushUnique = (text) => {
+    if (text && !hints.includes(text)) hints.push(text);
+  };
+  if (relevantTasks.some(task => task.state === 'error')) pushUnique('后台异常');
+  if (relevantTasks.some(task => task.needsReview)) pushUnique('有发送结果待核对');
+  if (Array.isArray(feature.warnings)) {
+    for (const warning of feature.warnings) pushUnique(warning);
+    return hints;
+  }
   const s = feature.scopeSummary;
   if (s && feature.enabled && feature.hasGlobalToggle !== false) {
     if (s.groupMode === 'allowlist' && !s.allowedGroups?.length && !s.allowPrivate && !(s.allowedPrivate?.length)) {
-      hints.push('已开启但尚未授权任何群或私聊');
+      pushUnique('已开启但尚未授权任何群或私聊');
     }
   }
   if (feature.id === 'daily-report' && feature.enabled && access?.base && !access.base.ownerUin) {
-    hints.push('未配置全局管理员 QQ，汇报无法投递');
+    pushUnique('未配置全局管理员 QQ，汇报无法投递');
   }
   return hints;
 }

@@ -46,7 +46,8 @@ export const SCOPED_FEATURE_SPECS = Object.freeze({
   }),
   'jm-rank-push': Object.freeze({
     id: 'jm-rank-push', name: 'JM 榜单推送', section: 'jm', mode: 'allowlist-groups',
-    groupsField: 'rankPushChats', groupIdOnly: false, enabledKey: 'rankPushEnabled', maxGroups: 100
+    groupsField: 'rankPushChats', groupIdOnly: false, enabledKey: 'rankPushEnabled',
+    parentFeatureId: 'jm', maxGroups: 100
   }),
   'group-digest': Object.freeze({
     id: 'group-digest', name: '群日报', section: 'groupDigest', mode: 'allowlist-groups',
@@ -236,6 +237,8 @@ export function evaluateChatFeature(cfg = {}, target = '', featureId = '', optio
   const baseDenied = (cfg?.deny?.[kind === 'group' ? 'groups' : 'private'] || []).map(String).includes(id);
   const baseAllowed = chatAllowed(key, cfg);
   const globalEnabled = spec.noGlobalToggle ? true : readFeatureEnabled(cfg, featureId);
+  const parentFeatureId = spec.parentFeatureId || '';
+  const parentEnabled = parentFeatureId ? readFeatureEnabled(cfg, parentFeatureId) : true;
 
   if (kind === 'private' && summary.privateMode === 'unsupported') {
     return {
@@ -243,6 +246,8 @@ export function evaluateChatFeature(cfg = {}, target = '', featureId = '', optio
       granted: false,
       effective: false,
       globalEnabled,
+      parentEnabled,
+      parentFeatureId,
       baseAllowed,
       baseDenied,
       source: 'unsupported',
@@ -293,6 +298,7 @@ export function evaluateChatFeature(cfg = {}, target = '', featureId = '', optio
   const reasons = [];
   if (baseDenied) reasons.push('base-denied');
   else if (!baseAllowed) reasons.push('base-not-allowed');
+  if (!parentEnabled) reasons.push('parent-disabled');
   if (!globalEnabled) reasons.push('global-disabled');
   if (!granted) {
     if (source === 'denied' || source === 'jm-override-deny') reasons.push('feature-denied');
@@ -300,12 +306,14 @@ export function evaluateChatFeature(cfg = {}, target = '', featureId = '', optio
     else reasons.push('not-in-allowlist');
   }
 
-  const effective = granted && globalEnabled && baseAllowed;
+  const effective = granted && globalEnabled && parentEnabled && baseAllowed;
   return {
     applicable: true,
     granted,
     effective,
     globalEnabled,
+    parentEnabled,
+    parentFeatureId,
     baseAllowed,
     baseDenied,
     source,
@@ -318,6 +326,11 @@ function buildFeatureWarnings(cfg, meta, enabled, scopeSummary) {
   const warnings = [];
   if (meta.id === 'daily-report' && enabled && !String(cfg?.admin?.ownerUin || '').trim()) {
     warnings.push('未配置全局管理员 QQ，汇报不会发送');
+  }
+  const spec = SCOPED_FEATURE_SPECS[meta.id];
+  if (spec?.parentFeatureId && enabled && !readFeatureEnabled(cfg, spec.parentFeatureId)) {
+    const parentName = FEATURE_BY_ID.get(spec.parentFeatureId)?.name || spec.parentFeatureId;
+    warnings.push(`依赖的「${parentName}」总开关已关闭，本功能暂不会执行`);
   }
   if (!scopeSummary) return warnings;
 
@@ -621,8 +634,15 @@ export function planChatFeaturePatch(cfg = {}, target = '', featureId = '', enab
   if (spec.mode === 'jm-layered') {
     const allow = new Set(summary.allowedChats);
     const deny = new Set(summary.deniedChats);
-    if (enabled) { allow.add(key); deny.delete(key); }
-    else { allow.delete(key); deny.add(key); }
+    if (enabled) {
+      deny.delete(key);
+      // 私聊默认放行，无需显式写入 allowedChats，避免污染配置列表。
+      if (kind === 'private') allow.delete(key);
+      else allow.add(key);
+    } else {
+      allow.delete(key);
+      deny.add(key);
+    }
     patch = { jm: { allowedChats: [...allow], deniedChats: [...deny] } };
   } else if (spec.mode === 'allowlist-groups') {
     const value = spec.groupIdOnly ? id : key;
@@ -705,7 +725,10 @@ export function planFeatureScopePatch(cfg = {}, featureId = '', scopeInput = {},
   };
 
   if (spec.mode === 'allowlist-groups') {
-    const ids = validateGroupIds(scopeInput.allowedGroups ?? []);
+    if (!Object.hasOwn(scopeInput, 'allowedGroups')) {
+      throw new Error('缺少群号列表（allowedGroups）');
+    }
+    const ids = validateGroupIds(scopeInput.allowedGroups);
     secPatch[spec.groupsField] = spec.groupIdOnly ? ids : ids.map((id) => `group:${id}`);
   } else if (spec.mode === 'allowlist-groups-private-bool') {
     if (Object.hasOwn(scopeInput, 'allowedGroups')) {
@@ -731,8 +754,14 @@ export function planFeatureScopePatch(cfg = {}, featureId = '', scopeInput = {},
       secPatch[spec.privateBoolField] = scopeInput.allowPrivate;
     }
   } else if (spec.mode === 'allowlist-chats') {
-    const groups = validateGroupIds(scopeInput.allowedGroups ?? []);
-    const privates = validatePrivateIds(scopeInput.allowedPrivate ?? []);
+    const hasGroups = Object.hasOwn(scopeInput, 'allowedGroups');
+    const hasPrivates = Object.hasOwn(scopeInput, 'allowedPrivate');
+    if (!hasGroups && !hasPrivates) {
+      throw new Error('缺少会话白名单（allowedGroups 或 allowedPrivate）');
+    }
+    const currentSummary = readFeatureScopeSummary(cfg, featureId, options);
+    const groups = hasGroups ? validateGroupIds(scopeInput.allowedGroups) : currentSummary.allowedGroups;
+    const privates = hasPrivates ? validatePrivateIds(scopeInput.allowedPrivate) : currentSummary.allowedPrivate;
     const merged = [...groups.map((id) => `group:${id}`), ...privates.map((id) => `private:${id}`)];
     if (spec.maxChats && merged.length > spec.maxChats) {
       throw new Error(`「${spec.name}」最多支持 ${spec.maxChats} 个会话`);
@@ -742,6 +771,11 @@ export function planFeatureScopePatch(cfg = {}, featureId = '', scopeInput = {},
     if (Object.hasOwn(scopeInput, 'allowedGroups')) secPatch[spec.groupsField] = validateGroupIds(scopeInput.allowedGroups);
     if (Object.hasOwn(scopeInput, 'allowedPrivate')) secPatch[spec.privateField] = validatePrivateIds(scopeInput.allowedPrivate);
   } else if (spec.mode === 'jm-layered') {
+    const hasUpdate = Array.isArray(scopeInput.groupUpdates)
+      || Array.isArray(scopeInput.privateUpdates)
+      || Array.isArray(scopeInput.allowedChats)
+      || Array.isArray(scopeInput.deniedChats);
+    if (!hasUpdate) throw new Error('缺少 JM 会话范围变更项');
     const legacyGroups = readJmLegacyGroups(options);
     const legacyMode = legacyGroups.length > 0 ? 'allowlist' : 'all';
     const currentSummary = readFeatureScopeSummary(cfg, 'jm', options);
@@ -769,7 +803,8 @@ export function planFeatureScopePatch(cfg = {}, featureId = '', scopeInput = {},
         const uid = String(item?.id || '').trim();
         if (!CHAT_ID_PATTERN.test(uid)) throw new Error(`无效 QQ 号：${uid}`);
         const key = `private:${uid}`;
-        if (item?.enabled === true) { nextDenied.delete(key); nextAllowed.add(key); }
+        // JM 私聊默认全放行，开启时只需清掉拒绝与冗余白名单覆盖，避免把全部好友写爆 allowedChats。
+        if (item?.enabled === true) { nextDenied.delete(key); nextAllowed.delete(key); }
         else { nextAllowed.delete(key); nextDenied.add(key); }
       }
     }
@@ -785,6 +820,10 @@ export function planFeatureScopePatch(cfg = {}, featureId = '', scopeInput = {},
     }
     secPatch.allowedChats = [...nextAllowed];
     secPatch.deniedChats = [...nextDenied];
+  }
+
+  if (!Object.keys(secPatch).length) {
+    throw new Error('没有需要保存的会话范围变更');
   }
 
   return {

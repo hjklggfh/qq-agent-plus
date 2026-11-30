@@ -79,7 +79,7 @@ export function createAppBackgroundTasks({ config, log, orchestrator, dailyMomen
         failureCode: observed.failureCode || (report.error ? 'report' : '') };
     } });
   if (jmRankPush) {
-    registry.register({ id: 'jm-rank-push', name: 'JM 榜单定时推送', featureId: 'jm', configKey: 'jm',
+    registry.register({ id: 'jm-rank-push', name: 'JM 榜单定时推送', featureId: 'jm-rank-push', configKey: 'jm',
       enabled: cfg => cfg.jm?.enabled !== false && cfg.jm?.rankPushEnabled === true,
       schedule: '沿用 JM 设置的每日推送时刻',
       start: () => jmRankPush.start(), reconfigure: () => jmRankPush.reconfigure(), stop: () => jmRankPush.shutdown(),
