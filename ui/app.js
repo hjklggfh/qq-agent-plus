@@ -10,9 +10,10 @@
 // 底座一律带 `Impl` 后缀，插件可用 QARegistry.base(name) 取回原实现（避免自递归）。
 
 import { api } from './core/api.js';
+import { initCommandPalette } from './core/command-palette.js';
 import { FEATURE_SECTIONS } from './core/feature-catalog.js';
 import {
-  CORE_SERVICE_LINKS, SESSION_KEEP, THEME_ICON, THEME_LABEL, THEME_VALUES, UPDATE_ACTIVE_STATUSES,
+  CORE_SERVICE_LINKS, SESSION_KEEP, THEME_LABEL, THEME_VALUES, UPDATE_ACTIVE_STATUSES,
   UPDATE_PHASE_LABELS, UPDATE_STATUS_LABELS
 } from './core/constants.js';
 import {
@@ -25,6 +26,7 @@ import {
   clampInt, fmtTime, formatElapsed, formatReleaseNotes, formatRevision, hostOfUrl, legacyServiceDeployed,
   onebotIssueText, serviceTileState, serviceUrl, uiServiceOfUrl, versionWithRevision
 } from './core/format.js';
+import { iconSvg } from './core/icons.js';
 import { QARegistry } from './core/registry.js';
 import { pendingSessionDetail, refreshIntervalMs, startUpdateProgressTicker, state } from './core/state.js';
 import { loadChats } from './pages/chat.js';
@@ -89,10 +91,15 @@ function applyTheme(pref) {
   document.documentElement.setAttribute('data-theme', actual);
   const btn = $('#theme-btn');
   if (btn) {
-    btn.textContent = THEME_ICON[pref] || THEME_ICON.dark;
-    btn.title = `主题：${THEME_LABEL[pref] || '暗色'}（点击切换）`;
+    const key = THEME_VALUES.includes(pref) ? pref : 'dark';
+    btn.innerHTML = iconSvg(`theme-${key}`);
+    btn.title = `主题：${THEME_LABEL[key] || '暗色'}（点击切换）`;
   }
-  try { localStorage.setItem('qqa-theme', pref); } catch { /* 忽略 */ }
+  try {
+    localStorage.setItem('qqa-theme', pref);
+    if (pref === 'light' || pref === 'dark') localStorage.setItem('qqa-theme-server', pref);
+    else localStorage.removeItem('qqa-theme-server');
+  } catch { /* 忽略 */ }
 }
 
 /** 点击按钮：暗 → 亮 → 跟随系统 → 暗。 */
@@ -147,10 +154,31 @@ function renderBanner() {
   }
 }
 
+const TOPBAR_TITLES = Object.freeze({
+  overview: '总览',
+  sessions: '对话 · 会话追踪',
+  chats: '对话 · 消息存档',
+  memory: '记忆与关系 · 会话记忆',
+  'people-memory': '记忆与关系 · 人物记忆',
+  identity: '记忆与关系 · 人物印象',
+  friends: '记忆与关系 · 好友管理',
+  control: '运维 · 服务控制',
+  usage: '运维 · 用量与成本',
+  incidents: '运维 · 异常处理',
+  assets: '运维 · 资产观测',
+  features: '功能与权限',
+  games: '游戏空间',
+  trpg: '游戏 · 跑团工作台',
+  settings: '系统设置',
+  plugins: '插件管理'
+});
+
 function switchTab(name) {
   const featureSections = FEATURE_SECTIONS;
   const gameSections = ['haigui-tang', 'groupGame'];
-  const memoryTabs = ['memory', 'people-memory', 'identity'];
+  const chatTabs = ['sessions', 'chats'];
+  const memoryTabs = ['memory', 'people-memory', 'identity', 'friends'];
+  const opsTabs = ['control', 'usage', 'incidents', 'assets'];
   if (name === 'features') {
     state.settingsSection = 'feature-center';
     name = 'settings';
@@ -161,12 +189,26 @@ function switchTab(name) {
   }
   const viewName = name;
   const navName = viewName === 'settings' ? state.settingsArea
-    : memoryTabs.includes(name) ? 'memory' : name === 'trpg' ? 'games' : name;
+    : chatTabs.includes(name) ? 'sessions'
+    : memoryTabs.includes(name) ? 'memory'
+    : opsTabs.includes(name) ? 'control'
+    : name === 'trpg' ? 'games' : name;
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === navName));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+  const chatNav = $('#chat-subnav');
+  if (chatNav) chatNav.classList.toggle('hidden', !chatTabs.includes(name));
   const memoryNav = $('#memory-subnav');
   if (memoryNav) memoryNav.classList.toggle('hidden', !memoryTabs.includes(name));
+  const opsNav = $('#ops-subnav');
+  if (opsNav) opsNav.classList.toggle('hidden', !opsTabs.includes(name));
+  $$('[data-sub-tab]').forEach((button) => button.classList.toggle('active', button.dataset.subTab === name));
   $$('[data-memory-tab]').forEach((button) => button.classList.toggle('active', button.dataset.memoryTab === name));
+  const topTitle = $('#topbar-title');
+  if (topTitle) {
+    topTitle.textContent = viewName === 'settings'
+      ? ({ features: '功能与权限', games: '游戏设置', settings: '系统设置' }[state.settingsArea] || '系统设置')
+      : (TOPBAR_TITLES[viewName] || 'QQ Agent');
+  }
   state.tab = viewName;
   if (name === 'overview') loadOverview();
   if (name === 'control') loadControlHub();
@@ -1090,12 +1132,14 @@ $$('.tab').forEach((tab) => {
     switchTab(tab.dataset.tab);
   });
 });
+$$('[data-sub-tab]').forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.subTab)));
 $$('[data-memory-tab]').forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.memoryTab)));
 $$('[data-game-target]').forEach((button) => button.addEventListener('click', () => switchTab(button.dataset.gameTarget)));
 $$('[data-game-section]').forEach((button) => button.addEventListener('click', () => {
   state.settingsSection = button.dataset.gameSection;
   switchTab('settings');
 }));
+initCommandPalette();
 
 // ── 启动 ──
 async function init() {
@@ -1205,7 +1249,7 @@ else document.addEventListener('DOMContentLoaded', init, { once: true });
 
 
 export {
-  applyTheme, closeModelModal, currentThinkingRaw, getThemePref, loadFriendFeaturePage,
+  applyTheme, closeModelModal, currentThinkingRaw, cycleTheme, getThemePref, loadFriendFeaturePage,
   loadIdentityFeaturePage, loadIncidentFeaturePage, loadSettings, modelModalShell, refreshStatus,
   renderBanner, renderControlHub, renderExperimentalSettingsSection, renderLifecycleOverview,
   renderSettings, renderThinkingSeg, switchTab, thinkingStops, updateProgressElapsed

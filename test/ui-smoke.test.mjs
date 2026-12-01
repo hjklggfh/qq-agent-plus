@@ -312,8 +312,11 @@ test('外观系统可即时切换、保存并恢复默认', { skip: SKIP }, asyn
     assert.ok(doc.querySelector('#view-settings').classList.contains('active'));
     assert.equal(doc.querySelector('[data-global-admin-settings]'), null);
     assert.ok(doc.querySelector('[data-appearance-preset="ocean"]'));
-    assert.ok(doc.querySelector('.appearance-live-preview .appearance-option'));
+    assert.ok(doc.querySelector('[data-appearance-preset="daybreak"]'));
+    assert.ok(doc.querySelector('.appearance-live-preview'));
     assert.equal(doc.querySelector('.appearance-advanced').open, false);
+    assert.equal(doc.querySelector('[data-appearance-key="trail"]'), null, '已移除鼠标拖尾特效选项');
+    assert.equal(doc.querySelector('[data-appearance-key="click"]'), null, '已移除点击粒子特效选项');
     assert.deepEqual(errors, []);
     doc.querySelector('[data-appearance-preset="aurora"]').click();
     assert.deepEqual(errors, []);
@@ -329,44 +332,6 @@ test('外观系统可即时切换、保存并恢复默认', { skip: SKIP }, asyn
     customAccent.dispatchEvent(new window.Event('change', { bubbles: true }));
     assert.equal(doc.documentElement.dataset.accent, 'custom');
     assert.equal(doc.documentElement.style.getPropertyValue('--accent'), '#123abc');
-    doc.querySelector('[data-appearance-key="hover"][data-appearance-value="glow"]').click();
-    doc.querySelector('[data-appearance-key="click"][data-appearance-value="spark"]').click();
-    doc.querySelector('[data-appearance-key="trail"][data-appearance-value="dots"]').click();
-    assert.equal(doc.documentElement.dataset.hover, 'glow');
-    assert.equal(doc.documentElement.dataset.click, 'spark');
-    assert.equal(doc.documentElement.dataset.trail, 'dots');
-    window.initAppearance();
-    const move = new window.Event('pointermove', { bubbles: true });
-    Object.defineProperties(move, { clientX: { value: 210 }, clientY: { value: 130 }, pointerType: { value: 'mouse' } });
-    doc.dispatchEvent(move);
-    assert.ok(doc.querySelector('.appearance-trail'));
-    doc.querySelector('[data-appearance-key="trail"][data-appearance-value="line"]').click();
-    const moveTo = (x, y) => {
-      const event = new window.Event('pointermove', { bubbles: true });
-      Object.defineProperties(event, { clientX: { value: x }, clientY: { value: y }, pointerType: { value: 'mouse' } });
-      doc.dispatchEvent(event);
-    };
-    await settle(18);
-    moveTo(220, 140);
-    await settle(18);
-    moveTo(260, 160);
-    const line = doc.querySelector('.appearance-trail-segment.trail-line');
-    assert.ok(line, '连续光线应连接相邻鼠标位置');
-    assert.ok(Number.parseFloat(line.style.width) > 40);
-    doc.querySelector('[data-appearance-key="trail"][data-appearance-value="ribbon"]').click();
-    await settle(18);
-    moveTo(280, 170);
-    await settle(18);
-    moveTo(320, 190);
-    assert.ok(doc.querySelector('.appearance-trail-segment.trail-ribbon'), '柔光丝带应有连续线段');
-    const press = new window.Event('pointerdown', { bubbles: true });
-    Object.defineProperties(press, { clientX: { value: 210 }, clientY: { value: 130 } });
-    doc.querySelector('[data-appearance-reset]').dispatchEvent(press);
-    assert.equal(doc.querySelectorAll('.appearance-click-spark').length, 6);
-    const trailColor = doc.querySelector('[data-appearance-color="trailColor"]');
-    trailColor.value = '#ff8844';
-    trailColor.dispatchEvent(new window.Event('change', { bubbles: true }));
-    assert.equal(doc.documentElement.style.getPropertyValue('--trail-color'), '#ff8844');
     doc.querySelector('.appearance-advanced').open = true;
     doc.querySelector('[data-appearance-key="layout"][data-appearance-value="wide"]').click();
     assert.equal(doc.documentElement.dataset.layout, 'wide');
@@ -375,9 +340,55 @@ test('外观系统可即时切换、保存并恢复默认', { skip: SKIP }, asyn
     assert.equal(doc.documentElement.dataset.theme, 'light');
     doc.querySelector('[data-appearance-reset]').click();
     assert.equal(doc.documentElement.dataset.backdrop, 'mist');
+    assert.equal(doc.documentElement.dataset.surface, 'glass');
     assert.equal(doc.documentElement.dataset.accent, 'blue');
     assert.equal(doc.documentElement.dataset.theme, 'dark');
-    assert.equal(doc.documentElement.dataset.trail, 'off');
+    assert.equal(doc.documentElement.dataset.trail, undefined);
+    assert.deepEqual(errors, []);
+  } finally { window.happyDOM?.abort?.(); }
+});
+
+test('7 空间主导航、顶部横向子导航与 Cmd/Ctrl+K 命令面板正常联动', { skip: SKIP }, async () => {
+  const { window, errors } = loadPage();
+  await settle();
+  try {
+    const doc = window.document;
+    assert.equal(doc.querySelectorAll('#tabs .tab').length, 7);
+    // 对话空间 -> 消息存档
+    doc.querySelector('[data-tab="sessions"]').click();
+    assert.equal(doc.querySelector('#chat-subnav').classList.contains('hidden'), false);
+    doc.querySelector('#chat-subnav [data-sub-tab="chats"]').click();
+    assert.ok(doc.querySelector('#view-chats').classList.contains('active'));
+    assert.ok(doc.querySelector('[data-tab="sessions"]').classList.contains('active'));
+    // 记忆与关系空间 -> 好友管理
+    doc.querySelector('[data-tab="memory"]').click();
+    assert.equal(doc.querySelector('#memory-subnav').classList.contains('hidden'), false);
+    doc.querySelector('#memory-subnav [data-memory-tab="friends"]').click();
+    assert.ok(doc.querySelector('#view-friends').classList.contains('active'));
+    assert.ok(doc.querySelector('[data-tab="memory"]').classList.contains('active'));
+    // 运维空间 -> 用量与成本 / 异常处理 / 资产观测
+    doc.querySelector('[data-tab="control"]').click();
+    assert.equal(doc.querySelector('#ops-subnav').classList.contains('hidden'), false);
+    doc.querySelector('#ops-subnav [data-sub-tab="usage"]').click();
+    assert.ok(doc.querySelector('#view-usage').classList.contains('active'));
+    assert.ok(doc.querySelector('[data-tab="control"]').classList.contains('active'));
+    doc.querySelector('#ops-subnav [data-sub-tab="incidents"]').click();
+    assert.ok(doc.querySelector('#view-incidents').classList.contains('active'));
+    doc.querySelector('#ops-subnav [data-sub-tab="assets"]').click();
+    assert.ok(doc.querySelector('#view-assets').classList.contains('active'));
+    // Cmd/Ctrl+K 全局快速跳转
+    doc.querySelector('#cmdk-trigger').click();
+    const overlay = doc.querySelector('#cmdk-overlay');
+    assert.ok(overlay && !overlay.hidden, '点击搜索入口应打开命令面板');
+    const input = doc.querySelector('#cmdk-input');
+    input.value = '外观';
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const firstItem = doc.querySelector('.cmdk-item');
+    assert.ok(firstItem && firstItem.textContent.includes('外观'));
+    firstItem.click();
+    await settle(60);
+    assert.equal(overlay.hidden, true);
+    assert.ok(doc.querySelector('#appearance-page'));
     assert.deepEqual(errors, []);
   } finally { window.happyDOM?.abort?.(); }
 });

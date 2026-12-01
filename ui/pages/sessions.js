@@ -618,12 +618,19 @@ function renderSessionDetail(s, {
   if (!jsonMode) {
     for (const item of s.messages || []) {
       if (item.toolCall) {
+        const resText = String(item.toolCall.result ?? '');
+        const longResult = resText.length > 280;
         html.push(`
-          <div class="tool-card ${item.toolCall.isError ? 'tool-error' : ''}">
-            <div class="tool-head"><span class="tool-name">${esc(item.toolCall.name)}</span></div>
-            <div class="tool-args">${esc(JSON.stringify(item.toolCall.args, null, 1))}</div>
-            <div class="tool-result ${item.toolCall.isError ? 'is-error' : ''}">${esc(item.toolCall.result)}</div>
-          </div>`);
+          <details class="tool-card ${item.toolCall.isError ? 'tool-error' : ''}"${longResult ? '' : ' open'}>
+            <summary class="tool-head">
+              <span class="tool-name">${esc(item.toolCall.name)}</span>
+              <span class="tool-meta">${item.toolCall.isError ? '执行出错' : (longResult ? `返回 ${resText.length} 字 · 点击展开` : '已执行')}</span>
+            </summary>
+            <div class="tool-body">
+              <div class="tool-args">${esc(JSON.stringify(item.toolCall.args, null, 1))}</div>
+              <div class="tool-result ${item.toolCall.isError ? 'is-error' : ''}">${esc(resText)}</div>
+            </div>
+          </details>`);
       } else if (item.toolImages) {
         html.push(`
           <div class="tool-card">
@@ -636,7 +643,7 @@ function renderSessionDetail(s, {
         html.push(`
           <div class="bubble bubble-assistant">
             <div class="asr-label">模型文本（不发送）</div>
-            ${esc(text || '（无文本输出，仅调用工具）')}
+            <div class="bubble-text">${esc(text || '（无文本输出，仅调用工具）')}</div>
           </div>`);
       }
     }
@@ -645,7 +652,7 @@ function renderSessionDetail(s, {
       html.push(`
         <div class="sent-badge">
           <div class="asr-label">已发送到 QQ${sent.at ? ` · ${sent.at}` : ''}</div>
-          ${esc(sent.text)}
+          <div class="bubble-text">${esc(String(sent.text ?? '').trim())}</div>
         </div>`);
     }
   }

@@ -852,9 +852,9 @@ try {
   const dedicatedFeaturePagesOk =
     indexHtml.includes('data-memory-tab="identity"')
     && indexHtml.includes('id="view-identity"')
-    && indexHtml.includes('data-tab="friends"')
+    && indexHtml.includes('data-memory-tab="friends"')
     && indexHtml.includes('id="view-friends"')
-    && indexHtml.includes('data-tab="incidents"')
+    && indexHtml.includes('data-sub-tab="incidents"')
     && indexHtml.includes('id="view-incidents"')
     && store.get('#identity-page').innerHTML.includes('人物统一印象')
     && store.get('#identity-page').innerHTML.includes('旧印象内容')
@@ -1882,7 +1882,7 @@ try {
     }]
   });
   const assetUiOk =
-    indexHtml.includes('data-tab="assets"')
+    indexHtml.includes('data-sub-tab="assets"')
     && indexHtml.includes('id="view-assets"')
     && !assetSummaryHtml.includes('统一人物')
     && !assetSummaryHtml.includes('会话印象')

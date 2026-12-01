@@ -22,11 +22,12 @@ import { state } from './core/state.js';
 import { loadExperimentalFeatureStatuses } from './pages/features.js';
 import { loadOverview } from './pages/overview.js';
 import { loadDailyMomentsStatus, loadQzoneInteractionStatus } from './pages/moments.js';
-import { lifecycleAggregate, loadTimeControlStatus } from './pages/status.js';
+import { lifecycleAggregate, loadTimeControlStatus, syncIncidentBadges } from './pages/status.js';
 QARegistry.override('refreshStatus', async function refreshStatus() {
   try {
     state.status = await api('/api/status');
     const s = state.status;
+    syncIncidentBadges(s);
     // 版本号（package.json 的 version）：侧栏一直显示，控制页的版本徽标也用它。
     // 之前只显示部署提交号（sha），用户看不出"这是哪个版本"。
     if (s.version) {

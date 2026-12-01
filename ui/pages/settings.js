@@ -16,7 +16,7 @@ import {
 import { askForConfirmation, extraBodyText, splitRowsHtml } from '../core/dom-util.js';
 import { $, $$, esc } from '../core/dom.js';
 import {
-  effectivePriceFor, hostOfUrl, initialServiceNote, onebotIssueText, onebotStatusLineHtml, parseList,
+  effectivePriceFor, hostOfUrl, initialServiceNote, onebotStatusLineHtml, parseList,
   uiServiceOfUrl
 } from '../core/format.js';
 import { refreshIntervalMs, state } from '../core/state.js';
@@ -69,7 +69,6 @@ function startListPoller() {
 // 重建 DOM，若在这里注册会随渲染次数无限叠加、并引用已脱离文档的旧节点）。
 // 事件触发时按 id 现查当前元素，天然跟随最新 DOM。
 function renderSettingsSidebar() {
-  const s = state.status;
   const sidebar = $('#settings-sidebar');
   if (!sidebar) return;
   const featureMenu = FEATURE_SECTIONS.filter(id => id !== 'feature-center').map(id => {
@@ -82,7 +81,7 @@ function renderSettingsSidebar() {
     ['feature-center', '功能与权限'],
     ...featureMenu,
     ['haigui-tang', '海龟汤'],
-    ['memory', '记忆'],
+    ['memory', '记忆整理'],
     ['bailian', '百炼记忆增强'],
     ['experiments', '实验功能'],
     ['groupGame', '群游戏'],
@@ -98,28 +97,27 @@ function renderSettingsSidebar() {
   const sectionsByArea = {
     features: FEATURE_SECTIONS,
     games: ['haigui-tang', 'groupGame'],
-    settings: ['api', 'memory', 'bailian', 'experiments', 'token-saver', 'persona', 'persona-switch', 'allow', 'chat', 'appearance', 'desktop', 'onebot']
+    settings: ['api', 'persona', 'persona-switch', 'chat', 'allow', 'memory', 'bailian', 'token-saver', 'appearance', 'experiments', 'desktop', 'onebot']
   };
   const area = state.settingsArea || 'settings';
   const menu = allMenu.filter(([id]) => (sectionsByArea[area] || sectionsByArea.settings).includes(id));
-  const areaTitle = { features: '功能', games: '游戏设置', settings: '基础设置' }[area] || '基础设置';
+  const ordered = (sectionsByArea[area] || sectionsByArea.settings)
+    .map((id) => menu.find(([mid]) => mid === id))
+    .filter(Boolean);
   sidebar.innerHTML = `
-    <div class="settings-runstate">
-      <div class="rs-title">机器人运行状态</div>
-      <div class="rs-row" ${s?.onebot?.connected ? '' : `title="${esc(onebotIssueText(s?.onebot) || '正在等待首次连接')}"`}><span class="dot ${s?.onebot?.connected ? 'dot-on' : 'dot-off'}"></span><span>${s?.onebot?.connected ? '运行中' : '未就绪'}</span></div>
-      <div class="rs-row muted">${state.paused ? '⏸ 已暂停' : (s?.orchestrator?.model ? `模型：${esc(s.orchestrator.model)}` : '模型：未设置')}</div>
-    </div>
-    <div class="settings-menu-heading">${areaTitle}</div>
-    <div class="settings-menu">
-      ${menu.map(([id, label]) => `<button class="settings-menu-item ${state.settingsSection === id ? 'active' : ''}" data-section="${id}">${label}</button>`).join('')}
+    <div class="settings-menu" role="tablist" aria-label="子分区导航">
+      ${ordered.map(([id, label]) => `<button type="button" class="settings-menu-item ${state.settingsSection === id ? 'active' : ''}" data-section="${id}" role="tab" aria-selected="${state.settingsSection === id}">${label}</button>`).join('')}
     </div>`;
   sidebar.querySelectorAll('.settings-menu-item').forEach((el) => {
     el.addEventListener('click', () => {
       state.settingsSection = el.dataset.section;
+      const pane = $('#settings-form');
+      if (pane) pane.scrollTop = 0;
       renderSettingsSidebar();
       renderSettings();
     });
   });
+  sidebar.querySelector('.settings-menu-item.active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 
 function renderSettingsImpl() {
@@ -152,6 +150,8 @@ function renderSettingsImpl() {
     bindRecallControls();
     $('#btn-jump-bailian')?.addEventListener('click', () => {
       state.settingsSection = 'bailian';
+      const pane = $('#settings-form');
+      if (pane) pane.scrollTop = 0;
       renderSettingsSidebar();
       renderSettings();
     });
@@ -279,10 +279,10 @@ function renderSettingsSection(c) {
   // 一直悬在视口底部，滚到底时正好落在内容末尾。以前它渲染在最前面，既不悬浮又容易
   // 和分区里自己的保存按钮撞车（人设页就多过一个"保存人设修改"，其实调的是同一个保存）。
   return `
-    ${render()}
+    <div class="settings-card-shell">${render()}</div>
     <div class="save-bar">
+      <span id="cfg-save-result" class="muted">修改配置后点击右侧保存按钮立即生效</span>
       <button class="btn btn-primary" id="save-cfg-btn">保存设置</button>
-      <span id="cfg-save-result" class="muted"></span>
     </div>`;
 }
 
@@ -334,7 +334,7 @@ function renderApiSection(c) {
       <div class="field"><label>温度</label><input type="number" id="cfg-temperature" step="0.1" min="0" max="2" value="${esc(c.api.temperature)}" /></div>
       <div class="field"><label>单次运行最大工具轮数</label><input type="number" id="cfg-maxrounds" min="1" max="40" value="${esc(c.api.maxRounds)}" /></div>
       <div class="field"><label>单次运行累计 Token 上限</label><input type="number" id="cfg-max-run-tokens" min="20000" max="1000000" step="10000" value="${esc(c.api.maxRunTokens ?? 160000)}" /></div>
-      <div class="field"><label>模型上下文窗口（Token）</label><input type="number" id="cfg-context-window-tokens" min="16000" max="2000000" step="10000" value="${esc(c.api.contextWindowTokens ?? 1000000)}" /></div>
+      <div class="field"><label>模型上下文窗口（Token）</label><input type="number" id="cfg-context-window-tokens" min="16000" max="2000000" step="1000" value="${esc(c.api.contextWindowTokens ?? 1000000)}" /></div>
     </div>
     <div class="checkbox-row"><input type="checkbox" id="cfg-vision" ${c.api.vision !== false ? 'checked' : ''} />
       <label for="cfg-vision">图片输入（关闭则移除看图工具，模型只会看到 [图片] 占位符）</label>

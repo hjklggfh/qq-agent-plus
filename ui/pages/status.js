@@ -222,11 +222,23 @@ async function ignoreUpdateVersion() {
 }
 
 // ── 状态栏 ──
+function syncIncidentBadges(s) {
+  const open = Number(s?.incidentPilot?.counts?.open) || 0;
+  const text = open > 99 ? '99+' : String(open);
+  for (const selector of ['#nav-incidents-badge', '#subnav-incidents-badge']) {
+    const el = $(selector);
+    if (!el) continue;
+    el.textContent = open > 0 ? text : '';
+    el.classList.toggle('hidden', open <= 0);
+  }
+}
+
 // 底座：status-refresh.js 用 QARegistry.override 接管，改动点在它那边。
 async function refreshStatusImpl() {
   try {
     state.status = await api('/api/status');
     const s = state.status;
+    syncIncidentBadges(s);
     const dot = $('#onebot-dot');
     const label = $('#onebot-label');
     dot.className = 'dot ' + (s.onebot.connected ? 'dot-on' : (s.onebot.everConnected ? 'dot-wait' : 'dot-off'));
@@ -321,5 +333,5 @@ async function loadTimeControlStatus() {
 export {
   ignoreUpdateVersion, lifecycleAggregate, loadTimeControlStatus, pauseAutoUpdate, refreshAutoUpdateStatus,
   refreshStatusImpl, renderLifecycleOverviewImpl, renderUpdateCheckNote, resumePause, runManualUpdate,
-  runUpdateFromNotice, timeControlTargetOptions, updateTimeControlLiveState
+  runUpdateFromNotice, syncIncidentBadges, timeControlTargetOptions, updateTimeControlLiveState
 };

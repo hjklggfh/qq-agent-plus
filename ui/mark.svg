@@ -1,31 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="QQ Agent Plus">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="QQ Agent">
   <defs>
-    <linearGradient id="sea" x1="0.15" y1="0" x2="0.85" y2="1">
-      <stop offset="0" stop-color="#38a2ff"/>
-      <stop offset="0.55" stop-color="#1478d4"/>
-      <stop offset="1" stop-color="#0a5aa8"/>
+    <linearGradient id="bg-ocean" x1="0.08" y1="0.04" x2="0.92" y2="0.96">
+      <stop offset="0%" stop-color="#132b63"/>
+      <stop offset="48%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#22b8cf"/>
     </linearGradient>
-    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#dff1ff"/>
+    <radialGradient id="orb-top" cx="0.24" cy="0.14" r="0.62">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.58"/>
+      <stop offset="60%" stop-color="#60a5fa" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb-bottom" cx="0.82" cy="0.88" r="0.56">
+      <stop offset="0%" stop-color="#a5f3fc" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="star-main" x1="0.2" y1="0.1" x2="0.85" y2="0.9">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="62%" stop-color="#eef6ff"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
     </linearGradient>
+    <linearGradient id="star-sub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#cbd5ff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.24"/>
+    </linearGradient>
+    <radialGradient id="star-halo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
   </defs>
 
-  <circle cx="48" cy="48" r="46" fill="url(#sea)"/>
-  <circle cx="48" cy="48" r="46" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>
+  <!-- macOS 超椭圆玻璃底板 -->
+  <rect x="4" y="4" width="88" height="88" rx="23" fill="url(#bg-ocean)"/>
+  <rect x="4" y="4" width="88" height="88" rx="23" fill="url(#orb-top)"/>
+  <rect x="4" y="4" width="88" height="88" rx="23" fill="url(#orb-bottom)"/>
 
-  <!-- 鲸鱼：身体 + 尾鳍 -->
-  <path d="M19 58c0-11 9-19 22-19 8 0 15 3 21 8 2 2 4 3 7 3 3 0 6-1 8-3-1 6-5 10-10 12 1 5-3 9-9 10-4 3-10 5-17 5-13 0-22-6-22-16z"
-        fill="url(#belly)"/>
-  <path d="M75 50c4-3 6-7 6-12 3 6 2 13-3 18-1-2-2-4-3-6z" fill="#ffffff" opacity="0.95"/>
-  <path d="M70 62c5 1 9 0 12-3-2 7-8 11-15 10 1-2 2-5 3-7z" fill="#ffffff" opacity="0.95"/>
+  <!-- 顶部通透高光玻璃面 -->
+  <path d="M27 5.5h42c11.8 0 21.5 9.7 21.5 21.5v5.5c-12 7.5-26.5 11.5-42.5 11.5S17.5 40 5.5 32.5V27C5.5 15.2 15.2 5.5 27 5.5z"
+        fill="#ffffff" fill-opacity="0.09"/>
 
-  <!-- 眼睛与嘴线 -->
-  <circle cx="34" cy="55" r="2.9" fill="#0b2a47"/>
-  <path d="M41 63c3 2 7 2 10-1" stroke="#9fd0f2" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+  <!-- 柔和星光晕 -->
+  <circle cx="44" cy="52" r="27" fill="url(#star-halo)"/>
 
-  <!-- 喷水 -->
-  <path d="M40 38c0-5 3-9 8-11-2 4-2 7-1 10" fill="#ffffff" opacity="0.9"/>
-  <circle cx="58" cy="26" r="3.2" fill="#ffffff" opacity="0.9"/>
-  <circle cx="68" cy="21" r="2" fill="#ffffff" opacity="0.65"/>
+  <!-- Gemini 主四芒星 -->
+  <path d="M44 22c2.1 17.2 10.8 25.9 28 28-17.2 2.1-25.9 10.8-28 28-2.1-17.2-10.8-25.9-28-28 17.2-2.1 25.9-10.8 28-28z"
+        fill="url(#star-main)"/>
+
+  <!-- 双子伴星 -->
+  <path d="M70 19c1.1 6.2 4.3 9.4 10.5 10.5-6.2 1.1-9.4 4.3-10.5 10.5-1.1-6.2-4.3-9.4-10.5-10.5 6.2-1.1 9.4-4.3 10.5-10.5z"
+        fill="url(#star-sub)" opacity="0.94"/>
+
+  <!-- 外圈玻璃内高光描边 -->
+  <rect x="4.75" y="4.75" width="86.5" height="86.5" rx="22.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
 </svg>

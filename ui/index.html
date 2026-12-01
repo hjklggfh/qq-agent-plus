@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN" class="boot-silent" data-backdrop="mist" data-page-node-id="ZXebjK2cF5fnVGKycsygcn">
+<html lang="zh-CN" class="boot-silent" data-backdrop="mist" data-surface="glass" data-page-node-id="ZXebjK2cF5fnVGKycsygcn">
 <head data-page-node-id="IsCa0pdqCFHN4aOg8ZLqCH">
   <meta charset="UTF-8" data-page-node-id="8xi2lJIfYAgLleFVuOJUJ4" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" data-page-node-id="6HjAQtPOvWz7Elp6uKOeUp" />
-  <title>QQ Agent Linux</title>
+  <title>QQ Agent</title>
   <link rel="icon" type="image/svg+xml" href="/mark.svg" />
   <link rel="stylesheet" href="/style.css" data-page-node-id="x8F6i7W4lVVFQuDLeTBT6x" />
   <script>
@@ -18,17 +18,12 @@
     }, 8000);
   </script>
   <script>
-    /* 主题预置：在样式生效前就定好 data-theme，避免首屏闪白/闪黑。
-       优先级：localStorage 里的显式选择 > 系统偏好 > 暗色。
-       这里只做"应用"，真正的切换逻辑与持久化在 app.js。 */
+    /* 主题与外观预置：在样式生效前就定好 data-theme 与外观变量，避免首屏闪白/闪黑。 */
     (function () {
       try {
         var saved = localStorage.getItem('qqa-theme') || '';
-        // 后端配置里的主题（上次启动时同步下来的）：首屏就用它，避免"先按系统色画一版、
-        // 启动完成再被后端覆盖"——那一下整屏换色就是用户看到的"闪"。
         var server = localStorage.getItem('qqa-theme-server') || '';
         var sys = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-        // 优先级：本机显式选择 > 上次从后端同步到的值 > "跟随系统" > 系统实际取值
         var theme = (saved === 'light' || saved === 'dark') ? saved
           : (server === 'light' || server === 'dark') ? server
           : (saved === 'system' ? sys : (saved || sys));
@@ -44,17 +39,14 @@
           density: ['compact', 'balanced', 'spacious'],
           typography: ['system', 'reading', 'technical'],
           motion: ['off', 'subtle', 'lively'],
-          hover: ['off', 'soft', 'glow', 'lift'],
-          click: ['off', 'ripple', 'spark'],
-          trail: ['off', 'dots', 'comet', 'line', 'ribbon'],
           radius: ['soft', 'square', 'round']
         };
         Object.keys(allowed).forEach(function (key) {
           if (allowed[key].indexOf(appearance[key]) !== -1) document.documentElement.dataset[key] = appearance[key];
         });
-        if (/^#[0-9a-fA-F]{6}$/.test(appearance.accentColor) && appearance.accent === 'custom') document.documentElement.style.setProperty('--accent', appearance.accentColor);
-        if (/^#[0-9a-fA-F]{6}$/.test(appearance.effectColor)) document.documentElement.style.setProperty('--effect-color', appearance.effectColor);
-        if (/^#[0-9a-fA-F]{6}$/.test(appearance.trailColor)) document.documentElement.style.setProperty('--trail-color', appearance.trailColor);
+        if (/^#[0-9a-fA-F]{6}$/.test(appearance.accentColor) && appearance.accent === 'custom') {
+          document.documentElement.style.setProperty('--accent', appearance.accentColor);
+        }
       } catch (e) {
         document.documentElement.setAttribute('data-theme', 'dark');
       }
@@ -72,24 +64,40 @@
         </div>
       </div>
 
-      <nav id="tabs" data-page-node-id="E9BCxQoSdlNgyXwJBELj6z">
-        <button class="tab active" data-icon="◉" data-tab="overview"><span class="tab-copy"><strong>总览</strong><small>机器人与协议端</small></span></button>
-        <div class="nav-group-label">对话</div>
-        <button class="tab" data-icon="▤" data-tab="sessions" data-page-node-id="QA2pcdHYdARJK2APBNKZmC"><span class="tab-copy"><strong>会话</strong><small>逐条对话记录</small></span></button>
-        <button class="tab" data-icon="▣" data-tab="chats" data-page-node-id="AdXD0D2NiWH5UBfpPQqzQ2"><span class="tab-copy"><strong>存档</strong><small>分群聊天归档</small></span></button>
-        <button class="tab" data-icon="⌘" data-tab="control" data-page-node-id="qcontrolnav"><span class="tab-copy"><strong>控制</strong><small>更新与运行开关</small></span></button>
-        <div class="nav-group-label">关系与记忆</div>
-        <button class="tab" data-icon="◇" data-tab="memory" data-page-node-id="vXS9OY6wG4MkJlzQ2aLADZ"><span class="tab-copy"><strong>记忆</strong><small>会话、人物与印象</small></span></button>
-        <button class="tab" data-icon="♧" data-tab="friends" data-feature-nav="auto-friend"><span class="tab-copy"><strong>好友管理</strong><small>好友申请与派发</small></span></button>
-        <div class="nav-group-label">运行</div>
-        <button class="tab" data-icon="⌁" data-tab="assets" data-page-node-id="qassetobserve"><span class="tab-copy"><strong>观测</strong><small>素材与实验状态</small></span></button>
-        <button class="tab" data-icon="▥" data-tab="usage" data-page-node-id="hcZzcXuMojNoiE7UcRVYfR"><span class="tab-copy"><strong>用量</strong><small>花费与 Token</small></span></button>
-        <button class="tab" data-icon="△" data-tab="incidents" data-feature-nav="incidents"><span class="tab-copy"><strong>异常处理</strong><small>告警与日志</small></span></button>
-        <div class="nav-group-label">扩展</div>
-        <button class="tab" data-icon="✧" data-tab="features"><span class="tab-copy"><strong>功能</strong><small>开关、白名单与工具</small></span></button>
-        <button class="tab" data-icon="⬡" data-tab="games"><span class="tab-copy"><strong>游戏</strong><small>跑团与群游戏</small></span></button>
+      <nav id="tabs" aria-label="主导航" data-page-node-id="E9BCxQoSdlNgyXwJBELj6z">
+        <div class="nav-group-label">工作台</div>
+        <button class="tab active" data-tab="overview">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2.2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2.2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2.2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2.2"/></svg>
+          <span class="tab-label">总览</span>
+        </button>
+        <button class="tab" data-tab="sessions" data-page-node-id="QA2pcdHYdARJK2APBNKZmC">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 18.5 3.5 20.5l1.2-4.1A8 8 0 1 1 12 20a8.4 8.4 0 0 1-4.5-1.5Z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></svg>
+          <span class="tab-label">对话</span>
+        </button>
+        <button class="tab" data-tab="memory" data-page-node-id="vXS9OY6wG4MkJlzQ2aLADZ">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5.5" r="2.2"/><circle cx="5.5" cy="16.5" r="2.2"/><circle cx="18.5" cy="16.5" r="2.2"/><path d="M10.8 7.4 6.7 14.6M13.2 7.4l4.1 7.2M7.7 16.5h8.6"/></svg>
+          <span class="tab-label">记忆与关系</span>
+        </button>
+
+        <div class="nav-group-label">管理</div>
+        <button class="tab" data-tab="control" data-page-node-id="qcontrolnav">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3.8l2.2-6 4 12 2.4-6H21"/></svg>
+          <span class="tab-label">运维</span>
+          <span class="nav-badge hidden" id="nav-incidents-badge" aria-label="待处理异常数"></span>
+        </button>
+        <button class="tab" data-tab="features">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Z"/><path d="M12 12 4.5 7.2M12 12l7.5-4.8M12 12v9"/></svg>
+          <span class="tab-label">功能</span>
+        </button>
+        <button class="tab" data-tab="games">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="6.5" width="17" height="11" rx="4.5"/><path d="M8.5 10v4M6.5 12h4"/><circle cx="15.5" cy="10.8" r=".7" fill="currentColor" stroke="none"/><circle cx="17.2" cy="13.2" r=".7" fill="currentColor" stroke="none"/></svg>
+          <span class="tab-label">游戏</span>
+        </button>
         <!-- 插件管理页暂不在导航中展示；页面、配置和插件数据保留。 -->
-        <button class="tab" data-icon="⚙" data-tab="settings" data-page-node-id="4cXbRBtGmcpcL272eKvHPV"><span class="tab-copy"><strong>设置</strong><small>模型、系统与基础配置</small></span></button>
+        <button class="tab" data-tab="settings" data-page-node-id="4cXbRBtGmcpcL272eKvHPV">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h4.5M12.5 6.5H20M4 12h9.5M17.5 12H20M4 17.5h2.5M10.5 17.5H20"/><circle cx="10.5" cy="6.5" r="2"/><circle cx="15.5" cy="12" r="2"/><circle cx="8.5" cy="17.5" r="2"/></svg>
+          <span class="tab-label">设置</span>
+        </button>
       </nav>
 
       <div class="side-foot">
@@ -107,21 +115,46 @@
 
     <div id="workspace">
       <header id="topbar" data-page-node-id="DeBgpH1MJHGjjjZ348ThQJ">
+        <div class="top-context">
+          <span id="topbar-title" class="topbar-title">总览</span>
+        </div>
         <div class="top-status" data-page-node-id="bJ0ckrJT6G2Tmd3CRV0BDG">
-          <span id="onebot-dot" class="dot dot-wait" title="OneBot 连接状态" data-page-node-id="kZj99OAhFFri832S3xi5AY"></span>
-          <span id="onebot-label" class="muted" data-page-node-id="fFZerwgFQ1Y2b5Ypm3z9jJ">OneBot 连接中…</span>
+          <span class="status-pill status-pill-conn">
+            <span id="onebot-dot" class="dot dot-wait" title="OneBot 连接状态" data-page-node-id="kZj99OAhFFri832S3xi5AY"></span>
+            <span id="onebot-label" class="muted" data-page-node-id="fFZerwgFQ1Y2b5Ypm3z9jJ">OneBot 连接中…</span>
+          </span>
           <span id="model-label" class="muted" data-page-node-id="mxYqKFiIVWYn1SDTF1HQvJ">模型：-</span>
           <span id="usage-label" class="muted" data-page-node-id="ASGoXILEnFSWWqgmj2pS4B">今日：-</span>
           <span id="search-count-label" class="muted" title="今日联网搜索次数（web_search / web_fetch）" data-page-node-id="OLNka4FykNQRaxEpBoEK6t">搜索：-</span>
+        </div>
+        <div class="top-actions">
+          <button type="button" id="cmdk-trigger" class="cmdk-trigger" title="快速跳转（Ctrl + K）" aria-label="打开快速跳转">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.8"/><path d="m20 20-3.8-3.8"/></svg>
+            <span>快速跳转</span>
+            <kbd id="cmdk-kbd">Ctrl K</kbd>
+          </button>
         </div>
       </header>
 
       <div id="banner" class="banner hidden" data-page-node-id="XwcKf16gobwX1Rec9tqlEn"></div>
 
-      <nav id="memory-subnav" class="memory-subnav hidden" aria-label="记忆分区">
+      <nav id="chat-subnav" class="workspace-subnav hidden" aria-label="对话分区">
+        <button type="button" data-sub-tab="sessions">会话追踪</button>
+        <button type="button" data-sub-tab="chats" data-page-node-id="AdXD0D2NiWH5UBfpPQqzQ2">消息存档</button>
+      </nav>
+
+      <nav id="memory-subnav" class="workspace-subnav memory-subnav hidden" aria-label="记忆与关系分区">
         <button type="button" data-memory-tab="memory">会话记忆</button>
         <button type="button" data-memory-tab="people-memory">人物记忆</button>
         <button type="button" data-memory-tab="identity" data-feature-nav="identity">人物印象</button>
+        <button type="button" data-memory-tab="friends" data-feature-nav="auto-friend">好友管理</button>
+      </nav>
+
+      <nav id="ops-subnav" class="workspace-subnav hidden" aria-label="运维分区">
+        <button type="button" data-sub-tab="control">服务控制</button>
+        <button type="button" data-sub-tab="usage" data-page-node-id="hcZzcXuMojNoiE7UcRVYfR">用量与成本</button>
+        <button type="button" data-sub-tab="incidents" data-feature-nav="incidents">异常处理<span class="subnav-badge hidden" id="subnav-incidents-badge"></span></button>
+        <button type="button" data-sub-tab="assets" data-page-node-id="qassetobserve">资产观测</button>
       </nav>
 
   <main id="layout" data-page-node-id="hvuDZ0DOoYC7fFheJnpiGZ">
@@ -230,9 +263,9 @@
       <div class="game-hub asset-pane">
         <div class="game-hub-heading"><div><span>PLAY SPACE</span><h1>游戏</h1><p>选择玩法，进入工作台或调整对应设置。</p></div><small>3 种玩法</small></div>
         <div class="game-hub-grid">
-          <button type="button" class="game-card game-card-primary" data-game-target="trpg"><span class="game-card-top"><span class="game-card-glyph" aria-hidden="true">◇</span><span class="game-card-type">叙事与战役</span></span><span class="game-card-copy"><strong>跑团</strong><small>创建世界、管理角色卡，继续已有战役与存档。</small></span><span class="game-card-link">进入工作台 <span aria-hidden="true">↗</span></span></button>
-          <button type="button" class="game-card" data-game-section="haigui-tang"><span class="game-card-top"><span class="game-card-glyph" aria-hidden="true">?</span><span class="game-card-type">推理与猜谜</span></span><span class="game-card-copy"><strong>海龟汤</strong><small>管理题库、难度、提示与会话范围。</small></span><span class="game-card-link">打开设置 <span aria-hidden="true">↗</span></span></button>
-          <button type="button" class="game-card" data-game-section="groupGame"><span class="game-card-top"><span class="game-card-glyph" aria-hidden="true">♢</span><span class="game-card-type">多人互动</span></span><span class="game-card-copy"><strong>群游戏</strong><small>选择玩法，调整群内规则与开关。</small></span><span class="game-card-link">打开设置 <span aria-hidden="true">↗</span></span></button>
+          <button type="button" class="game-card game-card-primary" data-game-target="trpg"><span class="game-card-top"><span class="game-card-glyph" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Z"/><path d="M12 12 4.5 7.2M12 12l7.5-4.8M12 12v9"/></svg></span><span class="game-card-type">叙事与战役</span></span><span class="game-card-copy"><strong>跑团</strong><small>创建世界、管理角色卡，继续已有战役与存档。</small></span><span class="game-card-link">进入工作台 <span aria-hidden="true">↗</span></span></button>
+          <button type="button" class="game-card" data-game-section="haigui-tang"><span class="game-card-top"><span class="game-card-glyph" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.5a2.6 2.6 0 0 1 4.8 1.3c0 1.6-2.4 2-2.4 3.4"/><path d="M12 17.4h.01"/></svg></span><span class="game-card-type">推理与猜谜</span></span><span class="game-card-copy"><strong>海龟汤</strong><small>管理题库、难度、提示与会话范围。</small></span><span class="game-card-link">打开设置 <span aria-hidden="true">↗</span></span></button>
+          <button type="button" class="game-card" data-game-section="groupGame"><span class="game-card-top"><span class="game-card-glyph" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="17" height="11" rx="4.5"/><path d="M8.5 10v4M6.5 12h4"/><circle cx="15.5" cy="10.8" r=".7" fill="currentColor" stroke="none"/><circle cx="17.2" cy="13.2" r=".7" fill="currentColor" stroke="none"/></svg></span><span class="game-card-type">多人互动</span></span><span class="game-card-copy"><strong>群游戏</strong><small>选择玩法，调整群内规则与开关。</small></span><span class="game-card-link">打开设置 <span aria-hidden="true">↗</span></span></button>
         </div>
       </div>
     </section>
@@ -336,6 +369,8 @@
   <script type="module" src="/core/format.js"></script>
   <script type="module" src="/core/dom-util.js"></script>
   <script type="module" src="/core/lifecycle-labels.js"></script>
+  <script type="module" src="/core/icons.js"></script>
+  <script type="module" src="/core/command-palette.js"></script>
   <!-- 页面域（app.js 在**加载期**就 QARegistry.register 引用这些渲染入口，故必须排在 app.js 之前） -->
   <script type="module" src="/pages/status.js"></script>
   <script type="module" src="/pages/overview.js"></script>
