@@ -228,7 +228,7 @@ test('以图搜图群合并转发无回执时补发一条中性短提示且保�
         allowedGroups: ['100001'],
         cooldownSeconds: 0,
         sendImages: true,
-        platforms: { google: true, serpapi: false, yandex: false, trace: false }
+        platforms: { serpapi: true, yandex: false, trace: false, animetrace: false }
       }
     }),
     canRun: () => true,
@@ -236,7 +236,7 @@ test('以图搜图群合并转发无回执时补发一条中性短提示且保�
     onebot: { selfId: '10001', selfNickname: 'Bot' },
     store: { findByMid: () => null },
     fetchImpl: async () => new Response(JSON.stringify({
-      platform: 'google',
+      platform: 'serpapi',
       status: 'ok',
       results: [{ title: '测试图', similarity: 95, url: 'https://example.com/1' }]
     }), { status: 200 }),

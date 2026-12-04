@@ -1,6 +1,5 @@
 import { parse } from 'node-html-parser';
 import { boundedBody, cleanTitle, publicLink } from './common.js';
-import { googleLens } from './google.js';
 import { serpApiLens } from './serpapi.js';
 
 const USER_AGENT = 'Mozilla/5.0';
@@ -80,7 +79,6 @@ export async function searchProvider(platform, image, options = {}) {
   const limit = options.limit || 3;
   try {
     let results;
-    if (platform === 'google') return await googleLens(image, options);
     if (platform === 'serpapi') return await serpApiLens(image, options);
     const form = new FormData();
     form.set(platform === 'trace' ? 'image' : 'upfile', new Blob([image.buffer], { type: image.type }), 'search-image');
@@ -106,7 +104,6 @@ export async function searchProvider(platform, image, options = {}) {
     return { platform, status: results.length ? 'ok' : 'empty', message: results.length ? '' : platform === 'trace' ? '未找到达到相似度门槛的动画结果' : '未找到来源网页，或平台页面格式已变化', results };
   } catch (error) {
     signal?.throwIfAborted();
-    if (platform === 'google' && /浏览器未能启动|浏览器启动超时/.test(error.message)) return { platform, status: 'unavailable', message: '浏览器无法启动，请检查 Chrome 路径、系统依赖和沙箱配置', results: [] };
     return { platform, status: error.blocked ? 'blocked' : 'error', message: error.blocked ? '平台限制访问，请稍后手动重试或换平台' : '平台查询失败，请查看服务状态', results: [] };
   }
 }

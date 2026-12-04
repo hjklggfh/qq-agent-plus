@@ -8,7 +8,7 @@ import { IMAGE_SEARCH_ATTACH_MAX, IMAGE_SEARCH_LIMIT_MAX, imageSearchConfig, val
 import { imageSearchCommand, searchSegments } from '../src/features/image-search/command.js';
 import { boundedBody, formatFindReply, formatSearchReply } from '../src/features/image-search/common.js';
 import { parseYandex, parseTrace, searchProvider, providerRequest } from '../src/features/image-search/providers.js';
-import { googleResultRows, googleLens } from '../src/features/image-search/google.js';
+import { animeTraceSearch, DEFAULT_ANIMETRACE_MODEL, parseAnimeTrace, resetAnimeTraceModelCache, resolveAnimeTraceModel } from '../src/features/image-search/animetrace.js';
 import { parseSerpApiRows, prepareSerpApiImage, serpApiLens } from '../src/features/image-search/serpapi.js';
 import { ImageSearchManager } from '../src/features/image-search/manager.js';
 import { createImageSearchRelay } from '../src/features/image-search/relay.js';
@@ -20,7 +20,7 @@ import { searchResultNodes } from '../src/features/image-search/result-images.js
 
 const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
 const imageMessage = (text = '搜图') => [{ type: 'text', data: { text } }, { type: 'image', data: { url: 'https://qq.example/image' } }];
-const okReport = (platform = 'google') => ({ platform, status: 'ok', results: [{ title: '来源', url: 'https://example.com/source' }] });
+const okReport = (platform = 'serpapi') => ({ platform, status: 'ok', results: [{ title: '来源', url: 'https://example.com/source' }] });
 
 function fixture(t, overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-search-test-'));
@@ -29,23 +29,36 @@ function fixture(t, overrides = {}) {
   const sends = [], calls = [];
   const manager = new ImageSearchManager({ dataDir: dir, getConfig: () => config, canRun: () => true,
     download: async () => ({ buffer: png }), send: async (...args) => sends.push(args), onebot: {}, store: {},
-    fetchImpl: async (_url, options) => { calls.push(options.headers['x-search-platform']); return Response.json(okReport(options.headers['x-search-platform'])); }, ...overrides });
+    fetchImpl: async (_url, options) => { calls.push(options.headers['x-search-platform']); return Response.json(okReport(options.headers['x-search-platform'])); },
+    animeTraceSearch: async () => {
+      calls.push('animetrace');
+      return { platform: 'animetrace', status: 'ok', model: DEFAULT_ANIMETRACE_MODEL, isAi: false, results: [{ title: '保登心愛（ご注文はうさぎですか？）', character: '保登心愛', work: 'ご注文はうさぎですか？', candidates: [{ character: '保登心愛', work: 'ご注文はうさぎですか？' }], notConfident: false, isAi: false, url: '' }] };
+    }, ...overrides });
   return { manager, config, dir, sends, calls };
 }
 
-test('搜图默认关闭、独立配置且不共享可变平台表', () => {
+test('搜图默认关闭、独立配置且兼容旧版 google 字段平滑迁移', () => {
   const a = imageSearchConfig(), b = imageSearchConfig();
   assert.equal(a.enabled, false);
   assert.equal(a.allowPrivate, false);
+  assert.equal(a.defaultPlatform, 'serpapi');
   assert.equal(a.platforms.serpapi, false);
+  assert.equal(a.platforms.animetrace, true);
+  assert.equal(Object.hasOwn(a.platforms, 'google'), false);
   assert.deepEqual(a.allowedGroups, []);
-  a.platforms.google = false;
-  assert.equal(b.platforms.google, true);
+  a.platforms.yandex = false;
+  assert.equal(b.platforms.yandex, true);
+  const legacy = imageSearchConfig({ defaultPlatform: 'google', platforms: { google: true, trace: false } });
+  assert.equal(legacy.defaultPlatform, 'serpapi');
+  assert.equal(Object.hasOwn(legacy.platforms, 'google'), false);
+  assert.equal(legacy.platforms.trace, false);
+  assert.equal(legacy.platforms.animetrace, true);
 });
 
-test('搜图配置验证拒绝错误开关、白名单、阈值及未知字段', () => {
+test('搜图配置验证拒绝错误开关、白名单、阈值及未知字段，但平滑接纳旧 google 字段', () => {
   for (const patch of [{ enabled: 'yes' }, { limit: 0 }, { limit: IMAGE_SEARCH_LIMIT_MAX + 1 }, { limit: 2.5 }, { maxAttachedImages: 0 }, { maxAttachedImages: IMAGE_SEARCH_ATTACH_MAX + 1 }, { maxAttachedImages: 1.5 }, { maxAttachedImages: '6' }, { timeoutSeconds: 3 }, { cooldownSeconds: 1.2 }, { traceMinSimilarity: 0.3 }, { platforms: { other: true } }, { platforms: [] }, { allowedGroups: ['*'] }, { relayToken: 'a\nb' }, { unknown: 1 }]) assert.throws(() => validateImageSearchPatch(patch));
-  validateImageSearchPatch({ enabled: false, traceMinSimilarity: 0.95, platforms: { trace: false } });
+  validateImageSearchPatch({ enabled: false, traceMinSimilarity: 0.95, platforms: { trace: false, animetrace: true } });
+  validateImageSearchPatch({ defaultPlatform: 'google', platforms: { google: false, serpapi: true } });
   validateImageSearchPatch({ limit: IMAGE_SEARCH_LIMIT_MAX, maxAttachedImages: IMAGE_SEARCH_ATTACH_MAX });
   assert.equal(IMAGE_SEARCH_LIMIT_MAX, 10);
   assert.equal(IMAGE_SEARCH_ATTACH_MAX, 9);
@@ -57,17 +70,29 @@ test('搜图中转只允许本机 HTTP 或无凭据 HTTPS 根地址', () => {
   for (const url of ['', 'http://127.0.0.1:3220', 'http://[::1]:3220/', 'https://search.example.com']) validateRelayUrl(url);
 });
 
-test('精确搜图指令兼容图片、引用、at 和 CQ 字符串，不误接普通聊天', () => {
+test('精确搜图指令兼容找番剧、Google 映射 SerpApi、图片/引用/at 和 CQ 字符串，不误接普通聊天', () => {
   assert.equal(imageSearchCommand(imageMessage()).platform, 'serpapi');
   assert.equal(imageSearchCommand(imageMessage('找鸡')).mode, 'find');
   assert.equal(imageSearchCommand('[CQ:reply,id=123]找鸡').platform, 'serpapi');
-  assert.equal(imageSearchCommand(imageMessage('/搜图 Google')).platform, 'google');
+  assert.deepEqual(
+    { platform: imageSearchCommand(imageMessage('找番剧')).platform, mode: imageSearchCommand(imageMessage('找番剧')).mode },
+    { platform: 'anime', mode: 'anime' }
+  );
+  assert.equal(imageSearchCommand('[CQ:reply,id=123]/找番剧').platform, 'anime');
+  assert.equal(imageSearchCommand('搜图 番剧').platform, 'anime');
+  assert.equal(imageSearchCommand('搜图 动画').platform, 'anime');
+  assert.equal(imageSearchCommand('搜图 gal').platform, 'anime');
+  assert.equal(imageSearchCommand('搜图 角色').platform, 'anime');
+  assert.equal(imageSearchCommand(imageMessage('/搜图 Google')).platform, 'serpapi');
+  assert.equal(imageSearchCommand('搜图 谷歌').platform, 'serpapi');
   assert.equal(imageSearchCommand('搜图 trace.moe').platform, 'trace');
+  assert.equal(imageSearchCommand('搜图 AnimeTrace').platform, 'animetrace');
   assert.equal(imageSearchCommand('搜图 SerpApi').platform, 'serpapi');
   assert.equal(imageSearchCommand('搜图 全部').platform, 'all');
   assert.equal(imageSearchCommand('搜图 baidu').platform, 'invalid');
   assert.equal(imageSearchCommand('我想搜图'), null);
   assert.equal(imageSearchCommand('帮我找鸡'), null);
+  assert.equal(imageSearchCommand('帮我找番剧'), null);
   const command = imageSearchCommand('[CQ:at,qq=111111]搜图 yandex[CQ:reply,id=123][CQ:image,url=https://x.test/a?a=1&#44;b=2]');
   assert.equal(command.platform, 'yandex');
   assert.equal(command.segments.find((s) => s.type === 'image').data.url, 'https://x.test/a?a=1,b=2');
@@ -134,20 +159,77 @@ test('trace 缺少动画元数据仍保留有效 ID，无效结果不抛错', ()
   assert.equal(result[0].url, 'https://anilist.co/anime/14075');
 });
 
-test('Google 来源结果排除站内导航、重复与非法协议', () => {
-  const results = googleResultRows([{ title: 'Google', url: 'https://accounts.google.com/' }, { title: '原网页', url: 'https://www.google.com/url?q=https%3A%2F%2Fa.test%2Fpage' }, { title: '重复', url: 'https://a.test/page' }, { title: '坏链接', url: 'javascript:alert(1)' }]);
-  assert.equal(results.length, 1);
-  assert.equal(results[0].url, 'https://a.test/page');
-  const image = googleResultRows([{ title: '图片来源', url: 'https://www.google.com/imgres?imgurl=https%3A%2F%2Fa.test%2Foriginal.png&imgrefurl=https%3A%2F%2Fa.test%2Fsource' }])[0];
-  assert.equal(image.image, 'https://a.test/original.png');
-  assert.equal(image.url, 'https://a.test/source');
+test('AnimeTrace 2.0 动态拉取默认模型、解析多人物与 AI 标记并清理 CQ 码', async () => {
+  resetAnimeTraceModelCache();
+  let modelListCalls = 0;
+  const fetchImpl = async (url, options) => {
+    const u = String(url);
+    if (u.endsWith('/v1/model/list')) {
+      modelListCalls += 1;
+      return Response.json({
+        code: 0,
+        data: [
+          { id: 'animetrace-chino-2.3', enabled: false, default: false },
+          { id: 'animetrace-yuri-4.2', enabled: true, default: true }
+        ]
+      });
+    }
+    assert.equal(u, 'https://api.animetrace.com/v1/search');
+    assert.equal(options.body.get('model'), 'animetrace-yuri-4.2');
+    assert.equal(options.body.get('is_multi'), '1');
+    assert.equal(options.body.get('ai_detect'), '1');
+    return Response.json({
+      code: 0,
+      ai: true,
+      data: [
+        {
+          not_confident: true,
+          character: [
+            { character: '[CQ:at,qq=all]朝武芳乃', work: '千恋＊万花' },
+            { character: '常陸茉子', work: '千恋＊万花' }
+          ]
+        }
+      ]
+    });
+  };
+  const resolved = await resolveAnimeTraceModel({ fetchImpl, useModelCache: true });
+  assert.equal(resolved, 'animetrace-yuri-4.2');
+  const report = await animeTraceSearch({ buffer: png, type: 'image/png' }, { fetchImpl, useModelCache: true });
+  assert.equal(modelListCalls, 1, '缓存命中时不应重复请求 model/list');
+  assert.equal(report.status, 'ok');
+  assert.equal(report.isAi, true);
+  assert.equal(report.results[0].notConfident, true);
+  assert.equal(report.results[0].character, '朝武芳乃');
+  const formatted = formatSearchReply([report], 3, { mode: 'anime' });
+  assert.match(formatted, /找番剧/);
+  assert.match(formatted, /疑似 AI 生成图片/);
+  assert.match(formatted, /朝武芳乃 — 《千恋＊万花》（置信度较低）/);
+  assert.match(formatted, /其他候选：常陸茉子《千恋＊万花》/);
+  assert.equal(formatted.includes('[CQ:'), false);
+  assert.deepEqual(parseAnimeTrace({ data: null }).results, []);
+  resetAnimeTraceModelCache();
 });
 
-test('Google 未配置浏览器可降级，不假装返回结果', async () => {
-  const saved = process.env.IMAGE_SEARCH_CHROME;
-  delete process.env.IMAGE_SEARCH_CHROME;
-  try { assert.equal((await googleLens({ buffer: png, type: 'image/png' })).status, 'unavailable'); }
-  finally { if (saved !== undefined) process.env.IMAGE_SEARCH_CHROME = saved; }
+test('AnimeTrace 区分限流、超限、服务繁忙错误码并拒绝跨站重定向', async () => {
+  const rateLimited = await animeTraceSearch({ buffer: png, type: 'image/png' }, {
+    model: DEFAULT_ANIMETRACE_MODEL,
+    fetchImpl: async () => Response.json({ code: 17728 })
+  });
+  assert.equal(rateLimited.status, 'blocked');
+  assert.match(rateLimited.message, /额度/);
+
+  const tooLarge = await animeTraceSearch({ buffer: png, type: 'image/png' }, {
+    model: DEFAULT_ANIMETRACE_MODEL,
+    fetchImpl: async () => Response.json({ code: 17701 })
+  });
+  assert.equal(tooLarge.status, 'error');
+  assert.match(tooLarge.message, /4MB/);
+
+  const redirected = await animeTraceSearch({ buffer: png, type: 'image/png' }, {
+    model: DEFAULT_ANIMETRACE_MODEL,
+    fetchImpl: async () => new Response('', { status: 307, headers: { location: 'https://evil.test/steal' } })
+  });
+  assert.equal(redirected.status, 'error');
 });
 
 test('SerpApi 区分来源平台、帖子和发现页，过滤无效或重复链接', () => {
@@ -260,7 +342,7 @@ test('Yandex 文件上传后用平台给出的图片ID查询来源', async () =>
 });
 
 test('结果按平台分组且清理 CQ 控制码、低级协议', () => {
-  const text = formatSearchReply([{ platform: 'trace', status: 'ok', results: [{ title: '[CQ:at,qq=all]点兔', url: 'https://anilist.co/anime/21034', similarity: 0.99, from: 272, to: 283, episode: 1 }] }, { platform: 'google', status: 'blocked', message: '需要验证码' }]);
+  const text = formatSearchReply([{ platform: 'trace', status: 'ok', results: [{ title: '[CQ:at,qq=all]点兔', url: 'https://anilist.co/anime/21034', similarity: 0.99, from: 272, to: 283, episode: 1 }] }, { platform: 'yandex', status: 'blocked', message: '需要验证码' }]);
   assert.match(text, /99.0%/);
   assert.match(text, /4:32—4:43/);
   assert.match(text, /需要验证码/);
@@ -356,15 +438,63 @@ test('找鸡固定发文字，搜图继续按设置走原有合并转发', async
   assert.match(forwarded[0][1].nodes[1].data.content[0].data.text, /以图搜图结果/);
 });
 
-test('指定平台不回退，全部查询跳过关闭的平台', async (t) => {
+test('指定平台不回退，全部查询跳过关闭的平台；找番剧联合查询 trace 与 AnimeTrace', async (t) => {
   const f = fixture(t);
   await f.manager.start(imageSearchCommand(imageMessage('搜图 trace.moe')), 'group:100001', 1);
   await f.manager.task;
   assert.deepEqual(f.calls, ['trace']);
-  f.config.imageSearch.platforms.google = false;
+  f.config.imageSearch.platforms.yandex = false;
   await f.manager.start(imageSearchCommand(imageMessage('搜图 全部')), 'group:100001', 2);
   await f.manager.task;
-  assert.deepEqual(f.calls, ['trace', 'serpapi', 'yandex', 'trace']);
+  assert.deepEqual(new Set(f.calls.slice(1)), new Set(['serpapi', 'trace', 'animetrace']));
+  f.calls.length = 0;
+  await f.manager.start(imageSearchCommand(imageMessage('找番剧')), 'group:100001', 3);
+  await f.manager.task;
+  assert.deepEqual(new Set(f.calls), new Set(['trace', 'animetrace']));
+  assert.match(f.sends.at(-1)[1][0], /找番剧/);
+  assert.match(f.sends.at(-1)[1][0], /trace\.moe/);
+  assert.match(f.sends.at(-1)[1][0], /保登心愛/);
+});
+
+test('找番剧开启附图时双路命中合卡，仅 AnimeTrace 命中直发文字，无中转仍可直连 AnimeTrace', async (t) => {
+  const forwarded = [];
+  const f = fixture(t, {
+    forward: async (...args) => forwarded.push(args),
+    fetchImpl: async (_url, options) => Response.json({
+      platform: options.headers['x-search-platform'],
+      status: 'ok',
+      results: [{ title: '点兔', url: 'https://anilist.co/anime/21034', episode: 1, similarity: 0.96, from: 10, to: 15 }]
+    })
+  });
+  f.config.imageSearch.sendImages = true;
+  await f.manager.start(imageSearchCommand(imageMessage('找番剧')), 'group:100001', 10);
+  await f.manager.task;
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0][1].label, '找番剧结果');
+  const animeNode = forwarded[0][1].nodes.find((n) => /保登心愛/.test(n.data.content[0].data.text));
+  assert.ok(animeNode, '合并转发卡片应包含 AnimeTrace 角色文字节点');
+  assert.doesNotMatch(animeNode.data.content.map((p) => p.data.text || '').join(''), /未附图/);
+
+  // 仅 AnimeTrace 命中（例如 Galgame CG，trace 无结果）：不发空转发卡片，直接发普通文字
+  const fOnlyAnime = fixture(t, {
+    forward: async (...args) => forwarded.push(args),
+    fetchImpl: async (_url, options) => Response.json({ platform: options.headers['x-search-platform'], status: 'empty', message: '未找到达到相似度门槛的动画结果', results: [] })
+  });
+  fOnlyAnime.config.imageSearch.sendImages = true;
+  await fOnlyAnime.manager.start(imageSearchCommand(imageMessage('找番剧')), 'group:100001', 11);
+  await fOnlyAnime.manager.task;
+  assert.equal(forwarded.length, 1, '仅 AnimeTrace 命中不应发转发卡片');
+  assert.equal(fOnlyAnime.sends.length, 1);
+  assert.match(fOnlyAnime.sends[0][1][0], /保登心愛/);
+
+  // 未配置中转时，找番剧依然可直连执行 AnimeTrace
+  fOnlyAnime.config.imageSearch.relayUrl = '';
+  fOnlyAnime.config.imageSearch.relayToken = '';
+  await fOnlyAnime.manager.start(imageSearchCommand(imageMessage('找番剧')), 'group:100001', 12);
+  await fOnlyAnime.manager.task;
+  assert.equal(fOnlyAnime.sends.length, 2);
+  assert.match(fOnlyAnime.sends[1][1][0], /尚未配置搜图中转/);
+  assert.match(fOnlyAnime.sends[1][1][0], /保登心愛/);
 });
 
 test('引用图片只读本会话已入库消息，禁止猜ID读取其他会话', async (t) => {
@@ -504,7 +634,7 @@ test('中转仅允许单个任务，同时请求返回429', async (t) => {
   const ready = new Promise((resolve) => { requested = resolve; });
   const server = createImageSearchRelay({ token: 'x'.repeat(40), search: async () => { requested(); return new Promise((resolve) => { finish = resolve; }); } });
   const base = await listen(t, server);
-  const options = { method: 'POST', headers: { authorization: `Bearer ${'x'.repeat(40)}`, 'x-search-platform': 'google' }, body: png };
+  const options = { method: 'POST', headers: { authorization: `Bearer ${'x'.repeat(40)}`, 'x-search-platform': 'serpapi' }, body: png };
   const first = fetch(`${base}/v1/search`, options);
   await ready;
   assert.equal((await fetch(`${base}/v1/search`, options)).status, 429);
@@ -603,11 +733,11 @@ test('中转按配置上限截断 x-search-limit，凭证容量覆盖全部平�
   const base = await listen(t, server);
   const headers = (platform, limit) => ({ authorization: `Bearer ${'x'.repeat(40)}`, 'x-search-platform': platform, 'x-search-limit': String(limit) });
   const reports = [];
-  for (const platform of ['google', 'serpapi', 'yandex', 'trace']) {
+  for (const platform of ['serpapi', 'yandex', 'trace']) {
     reports.push(await (await fetch(`${base}/v1/search`, { method: 'POST', headers: headers(platform, 50), body: png })).json());
   }
-  assert.deepEqual(limits, [10, 10, 10, 10]);
-  const first = await fetch(`${base}/v1/image`, { method: 'POST', headers: headers('google', 1), body: JSON.stringify({ key: reports[0].results[0].imageKey }) });
+  assert.deepEqual(limits, [10, 10, 10]);
+  const first = await fetch(`${base}/v1/image`, { method: 'POST', headers: headers('serpapi', 1), body: JSON.stringify({ key: reports[0].results[0].imageKey }) });
   assert.equal(first.status, 200);
   await first.arrayBuffer();
 });
@@ -634,15 +764,13 @@ test('合并卡片发送未知不补发文字，历史不落盘图片或凭证',
   assert.doesNotMatch(fs.readFileSync(f.manager.file, 'utf8'), /base64|imageKey|a\.test/);
 });
 
-test('Google 验证后冷却不继续访问，其他平台仍可使用', async (t) => {
-  const calls = [];
-  const server = createImageSearchRelay({ token: 'x'.repeat(40), search: async (platform) => {
-    calls.push(platform);
-    return { platform, status: platform === 'google' ? 'blocked' : 'ok', results: [] };
-  } });
+test('中转已移除浏览器版 Google 平台，/healthz 不再暴露 googleConfigured', async (t) => {
+  const server = createImageSearchRelay({ token: 'x'.repeat(40), search: async (platform) => okReport(platform) });
   const base = await listen(t, server);
-  for (const platform of ['google', 'google', 'yandex']) {
-    await fetch(`${base}/v1/search`, { method: 'POST', headers: { authorization: `Bearer ${'x'.repeat(40)}`, 'x-search-platform': platform }, body: png });
-  }
-  assert.deepEqual(calls, ['google', 'yandex']);
+  const auth = { authorization: `Bearer ${'x'.repeat(40)}` };
+  const health = await (await fetch(`${base}/healthz`, { headers: auth })).json();
+  assert.equal(health.ok, true);
+  assert.equal(Object.hasOwn(health, 'googleConfigured'), false);
+  const res = await fetch(`${base}/v1/search`, { method: 'POST', headers: { ...auth, 'x-search-platform': 'google' }, body: png });
+  assert.equal(res.status, 400);
 });

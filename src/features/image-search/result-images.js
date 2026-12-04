@@ -9,15 +9,22 @@ export async function searchResultNodes(reports, settings, options) {
     uin: String(options.selfId || ''), name: String(options.name || '机器人').slice(0, 40), content
   } });
   const text = (value) => ({ type: 'text', data: { text: value } });
+  const formatOptions = options.mode ? { mode: options.mode } : {};
   const failures = reports.filter((r) => r.status !== 'ok');
   const maxImages = Math.min(IMAGE_SEARCH_ATTACH_MAX, Math.max(1, Math.floor(Number(settings.maxAttachedImages) || DEFAULT_IMAGE_SEARCH_CONFIG.maxAttachedImages)));
-  const nodes = [node([text(`${formatSearchReply(failures, settings.limit)}\n最多附${maxImages}张匹配图片；匹配图原文件不保证是作者发布的最高分辨率版本。`)])];
+  const nodes = [node([text(`${formatSearchReply(failures, settings.limit, formatOptions)}\n最多附${maxImages}张匹配图片；匹配图原文件不保证是作者发布的最高分辨率版本。`)])];
   let attempts = 0, remaining = MAX_IMAGE_BYTES;
   for (const report of reports) {
     if (report.status !== 'ok') continue;
+    if (report.platform === 'animetrace') {
+      if (report.results?.length) {
+        nodes.push(node([text(formatSearchReply([report], settings.limit, formatOptions))]));
+      }
+      continue;
+    }
     for (const row of report.results.slice(0, settings.limit)) {
       if (!publicLink(row.url)) continue;
-      const content = [text(formatSearchReply([{ ...report, results: [row] }], 1))];
+      const content = [text(formatSearchReply([{ ...report, results: [row] }], 1, formatOptions))];
       let attached = false;
       if (attempts < maxImages && remaining > 0 && !signal.aborted) {
         attempts++;

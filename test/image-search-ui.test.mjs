@@ -14,11 +14,11 @@ function page(t) {
   const window = new WindowClass();
   t.after(() => window.happyDOM.abort());
   const calls = [];
-  const state = { config: { imageSearch: { enabled: false, hasRelayToken: true, allowedGroups: [], platforms: { google: true, yandex: true, trace: true } } } };
+  const state = { config: { imageSearch: { enabled: false, hasRelayToken: true, allowedGroups: [], platforms: { yandex: true, trace: true, animetrace: true } } } };
   const api = async (url, options) => {
     calls.push({ url, options });
     if (url.endsWith('/settings')) return { settings: { ...JSON.parse(options.body), hasRelayToken: true } };
-    if (url.endsWith('/health')) return { ok: true, googleConfigured: false };
+    if (url.endsWith('/health')) return { ok: true, serpapiConfigured: false };
     return { running: false, history: [{ startedAt: '2026-10-17', chatKey: 'group:100001', status: 'interrupted', platforms: [] }] };
   };
   const context = vm.createContext({ state, api, $: (selector) => window.document.querySelector(selector), esc: (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;') });
@@ -28,13 +28,16 @@ function page(t) {
   return { window, doc: window.document, context, calls, state };
 }
 
-test('搜图独立设置渲染默认关闭和四个平台，群名单语义明确', { skip }, (t) => {
+test('搜图独立设置渲染默认关闭和四个平台（含 AnimeTrace、无浏览器 Google），群名单语义明确', { skip }, (t) => {
   const { doc } = page(t);
   assert.equal(doc.querySelector('#image-search-enabled').checked, false);
   assert.equal(doc.querySelectorAll('[id^="image-search-platform-"]').length, 4);
+  assert.equal(doc.querySelector('#image-search-platform-google'), null);
   assert.equal(doc.querySelector('#image-search-platform-serpapi').checked, false);
+  assert.equal(doc.querySelector('#image-search-platform-animetrace').checked, true);
   assert.equal(doc.querySelector('#image-search-default'), null);
   assert.match(doc.body.textContent, /“找鸡”和“搜图”需要开启 SerpApi/);
+  assert.match(doc.body.textContent, /“找番剧”联合调用已开启的 trace\.moe 与 AnimeTrace/);
   assert.match(doc.body.textContent, /“找鸡”始终只发普通文字/);
   assert.match(doc.body.textContent, /空名单表示所有群均不允许/);
   assert.equal(doc.querySelector('#image-search-token').type, 'password');
@@ -53,6 +56,8 @@ test('搜图保存仅发自己的补丁，留空保留令牌、显式清除才�
   await vm.runInContext('saveImageSearchSettings()', context);
   const patch = JSON.parse(calls[0].options.body);
   assert.equal(Object.hasOwn(patch, 'relayToken'), false);
+  assert.equal(Object.hasOwn(patch.platforms, 'google'), false);
+  assert.equal(patch.platforms.animetrace, true);
   assert.equal(patch.sendImages, true);
   assert.equal(patch.maxAttachedImages, 6);
   assert.equal(patch.limit, 3);
@@ -75,8 +80,9 @@ test('刷新历史不覆盖正在输入的中转地址，连接测试不声称�
   assert.equal(doc.querySelector('#image-search-url').value, 'http://127.0.0.1:43220');
   doc.querySelector('#image-search-health').click();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.match(doc.querySelector('#image-search-health-result').textContent, /尚未配置 Google 浏览器/);
   assert.match(doc.querySelector('#image-search-health-result').textContent, /SerpApi 未配置/);
+  assert.match(doc.querySelector('#image-search-health-result').textContent, /AnimeTrace 由宿主直连/);
+  assert.doesNotMatch(doc.querySelector('#image-search-health-result').textContent, /Google 浏览器/);
 });
 
 test('搜图保存失败向统一保存入口抛错，不能被覆盖为保存成功', { skip }, async (t) => {

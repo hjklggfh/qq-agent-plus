@@ -4,7 +4,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { imageType } from '../../core/image-type.js';
-import { IMAGE_SEARCH_LIMIT_MAX, IMAGE_SEARCH_PLATFORMS } from './config.js';
+import { IMAGE_SEARCH_LIMIT_MAX, IMAGE_SEARCH_RELAY_PLATFORMS } from './config.js';
 import { MAX_IMAGE_BYTES, publicLink } from './common.js';
 import { searchProvider } from './providers.js';
 import { safeFetchPublicBinary } from '../../llm/safe-fetch.js';
@@ -30,9 +30,8 @@ export function createImageSearchRelay(options = {}) {
   const webpageProvider = options.webpageFetch || fetchWebpageDirect;
   // 仅接受最近搜索结果的短期凭证，不能作为任意 URL 下载代理。
   // 容量须装下“搜图 全部”与多站点资源检索一轮的全部凭证，避免先查的站点凭证被挤掉。
-  const maxImageKeys = Math.max(64, IMAGE_SEARCH_PLATFORMS.length * IMAGE_SEARCH_LIMIT_MAX * 2);
+  const maxImageKeys = Math.max(64, IMAGE_SEARCH_RELAY_PLATFORMS.length * IMAGE_SEARCH_LIMIT_MAX * 2);
   const images = new Map();
-  let googleBlockedUntil = 0;
   let busy = false;
   let resourceBusy = 0;
   let webpageBusy = 0;
@@ -41,7 +40,7 @@ export function createImageSearchRelay(options = {}) {
     const received = Buffer.from(req.headers.authorization || '');
     const expected = Buffer.from(`Bearer ${token}`);
     if (received.length !== expected.length || !timingSafeEqual(received, expected)) { respond(res, 401, { error: '未授权' }); req.resume(); return; }
-    if (req.url === '/healthz' && req.method === 'GET') { respond(res, 200, { ok: true, busy, googleConfigured: Boolean(options.chromePath || process.env.IMAGE_SEARCH_CHROME), serpapiConfigured: Boolean(options.serpApiKey || process.env.IMAGE_SEARCH_SERPAPI_API_KEY) }); return; }
+    if (req.url === '/healthz' && req.method === 'GET') { respond(res, 200, { ok: true, busy, serpapiConfigured: Boolean(options.serpApiKey || process.env.IMAGE_SEARCH_SERPAPI_API_KEY) }); return; }
     const imageRequest = req.url === '/v1/image';
     const resourceRequest = req.url === '/v1/resource-search';
     const webpageRequest = req.url === '/v1/webpage';
@@ -169,7 +168,7 @@ export function createImageSearchRelay(options = {}) {
     }
     if (busy) { respond(res, 429, { error: '搜图中转正忙' }); req.resume(); return; }
     const platform = req.headers['x-search-platform'];
-    if (!imageRequest && !IMAGE_SEARCH_PLATFORMS.includes(platform)) { respond(res, 400, { error: '未知搜图平台' }); req.resume(); return; }
+    if (!imageRequest && !IMAGE_SEARCH_RELAY_PLATFORMS.includes(platform)) { respond(res, 400, { error: '未知搜图平台' }); req.resume(); return; }
     const maxBody = imageRequest ? 1024 : MAX_IMAGE_BYTES;
     if (Number(req.headers['content-length']) > maxBody) { respond(res, 413, { error: '请求过大' }); req.resume(); return; }
     busy = true;
@@ -207,16 +206,11 @@ export function createImageSearchRelay(options = {}) {
       }
       const type = imageType(buffer);
       if (!type) { respond(res, 400, { error: '不支持的图片格式' }); return; }
-      if (platform === 'google' && Date.now() < googleBlockedUntil) {
-        respond(res, 200, { platform, status: 'blocked', message: 'Google 需要人工验证，暂停自动访问10分钟；请使用其他平台', results: [] });
-        return;
-      }
       const report = await provider(platform, { buffer, type }, {
-        signal: controller.signal, timeoutSeconds: seconds, chromePath: options.chromePath, serpApiKey: options.serpApiKey,
+        signal: controller.signal, timeoutSeconds: seconds, serpApiKey: options.serpApiKey,
         limit: Math.min(IMAGE_SEARCH_LIMIT_MAX, Math.max(1, Math.floor(Number(req.headers['x-search-limit']) || 3))),
         traceMinSimilarity: Math.min(1, Math.max(0.8, Number(req.headers['x-trace-min-similarity']) || 0.9))
       });
-      if (platform === 'google' && report.status === 'blocked') googleBlockedUntil = Date.now() + 10 * 60 * 1000;
       for (const row of (report.results || []).slice(0, IMAGE_SEARCH_LIMIT_MAX)) {
         for (const field of ['image', 'thumbnail']) {
           const url = publicLink(row[field]);

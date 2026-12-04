@@ -1,6 +1,7 @@
 import { parse } from 'node-html-parser';
 import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
 import { boundedBody, cleanTitle, publicLink } from '../image-search/common.js';
+import { animeTraceSearch } from '../image-search/animetrace.js';
 import { webSearch } from '../../llm/web-search.js';
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
@@ -295,51 +296,43 @@ async function fetchText(url, init, signal, fetchImpl = globalThis.fetch) {
 }
 
 /**
- * 1. AnimeTrace Galgame / 动漫角色与作品识图
+ * 1. AnimeTrace 2.0 Galgame / 动漫角色与作品识图（复用共享客户端）
  */
 export async function searchAnimeTrace(image, options = {}) {
-  const fetchFn = options.fetchImpl || globalThis.fetch;
   const signal = options.signal;
-  const models = options.models || ['full_game_model_kira', 'anime_model_lovelive'];
+  const models = Array.isArray(options.models) && options.models.length ? options.models : [options.model || ''];
   const works = [];
   const characters = [];
   const seenWorks = new Set();
   const seenChars = new Set();
 
   for (const model of models) {
-    try {
-      const form = new FormData();
-      form.set('model', model);
-      form.set('is_multi', '1');
-      form.set('ai_detect', '1');
-      form.set('file', new Blob([image.buffer], { type: image.type || 'image/jpeg' }), 'screenshot.jpg');
-      const data = await fetchJson('https://api.animetrace.com/v1/search', {
-        method: 'POST',
-        body: form
-      }, signal, fetchFn);
-      const boxes = Array.isArray(data?.data) ? data.data : [];
-      for (const box of boxes) {
-        const candidates = Array.isArray(box?.character) ? box.character : [];
-        for (const item of candidates.slice(0, 4)) {
-          const work = cleanTitle(item?.work, 100);
-          const charName = cleanTitle(item?.character, 80);
-          if (work && !seenWorks.has(work)) {
-            seenWorks.add(work);
-            works.push(work);
-          }
-          if (charName && work) {
-            const pair = `${charName}（${work}）`;
-            if (!seenChars.has(pair)) {
-              seenChars.add(pair);
-              characters.push({ character: charName, work, model });
-            }
+    const report = await animeTraceSearch(image, {
+      fetchImpl: options.fetchImpl,
+      signal,
+      model: model || undefined,
+      limit: 6,
+      useModelCache: options.useModelCache
+    });
+    if (report.status !== 'ok') continue;
+    for (const box of report.results || []) {
+      for (const item of box.candidates || []) {
+        const work = cleanTitle(item?.work, 100);
+        const charName = cleanTitle(item?.character, 80);
+        if (work && !seenWorks.has(work)) {
+          seenWorks.add(work);
+          works.push(work);
+        }
+        if (charName && work) {
+          const pair = `${charName}（${work}）`;
+          if (!seenChars.has(pair)) {
+            seenChars.add(pair);
+            characters.push({ character: charName, work, model: report.model || model });
           }
         }
       }
-      if (works.length) break;
-    } catch {
-      signal?.throwIfAborted();
     }
+    if (works.length) break;
   }
   return {
     source: 'animetrace',

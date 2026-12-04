@@ -1,5 +1,10 @@
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-export const PLATFORM_LABELS = Object.freeze({ google: 'Google Lens', serpapi: 'Google Lens（SerpApi）', yandex: 'Yandex', trace: 'trace.moe' });
+export const PLATFORM_LABELS = Object.freeze({
+  serpapi: 'Google Lens（SerpApi）',
+  yandex: 'Yandex',
+  trace: 'trace.moe（动画原片）',
+  animetrace: 'AnimeTrace（番剧/Galgame 角色）'
+});
 
 export function publicLink(raw) {
   try {
@@ -25,8 +30,18 @@ export async function boundedBody(response, maxBytes, signal) {
   return Buffer.concat(chunks);
 }
 
-export function formatSearchReply(reports, limit = 3) {
-  const lines = ['以图搜图结果（匹配网页不代表原创出处）'];
+function formatCandidatePair(item) {
+  const character = cleanTitle(item?.character, 80);
+  const work = cleanTitle(item?.work, 100);
+  if (character && work) return `${character}《${work}》`;
+  return character || work || '';
+}
+
+export function formatSearchReply(reports, limit = 3, options = {}) {
+  const header = options.mode === 'anime'
+    ? '🎬 找番剧 / 角色识别结果'
+    : '以图搜图结果（匹配网页不代表原创出处）';
+  const lines = [header];
   for (const report of reports) {
     const label = PLATFORM_LABELS[report.platform] || '搜图';
     if (report.status !== 'ok') {
@@ -34,6 +49,22 @@ export function formatSearchReply(reports, limit = 3) {
       continue;
     }
     lines.push(`\n${label}`);
+    if (report.platform === 'animetrace') {
+      if (report.isAi === true) lines.push('AI 绘图检测：疑似 AI 生成图片');
+      for (const [i, row] of (report.results || []).slice(0, limit).entries()) {
+        const character = cleanTitle(row.character, 80);
+        const work = cleanTitle(row.work, 100);
+        const primary = character && work
+          ? `${character} — 《${work}》`
+          : cleanTitle(row.title) || character || work || '未知角色';
+        lines.push(`${i + 1}. ${primary}${row.notConfident ? '（置信度较低）' : ''}`);
+        const backups = Array.isArray(row.candidates)
+          ? row.candidates.slice(1, 3).map(formatCandidatePair).filter(Boolean)
+          : [];
+        if (backups.length) lines.push(`其他候选：${backups.join(' / ')}`);
+      }
+      continue;
+    }
     for (const [i, row] of (report.results || []).slice(0, limit).entries()) {
       const url = publicLink(row.url);
       if (!url) continue;

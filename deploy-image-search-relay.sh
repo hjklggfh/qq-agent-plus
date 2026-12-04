@@ -7,13 +7,11 @@ RELAY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RELAY_STATE="${XDG_DATA_HOME:-$HOME/.local/share}/qq-image-search-relay"
 RELAY_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/qq-image-search-relay"
 RELAY_UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-RELAY_CHROME=''
 RELAY_NODE="$(command -v node || true)"
 while (($#)); do
   case "$1" in
-    --chrome) [[ $# -ge 2 ]] || exit 2; RELAY_CHROME="$2"; shift 2 ;;
     --node) [[ $# -ge 2 ]] || exit 2; RELAY_NODE="$2"; shift 2 ;;
-    *) echo '用法：bash deploy-image-search-relay.sh [--chrome /绝对路径/chrome] [--node /绝对路径/node]' >&2; exit 2 ;;
+    *) echo '用法：bash deploy-image-search-relay.sh [--node /绝对路径/node]' >&2; exit 2 ;;
   esac
 done
 for RELAY_PATH in "$RELAY_ROOT" "$RELAY_STATE" "$RELAY_CONFIG" "$RELAY_UNITS"; do
@@ -38,20 +36,11 @@ if [[ -z "$RELAY_NODE" ]] || ! "$RELAY_NODE" -e 'const [a,b,c]=process.versions.
   fi
 fi
 [[ "$RELAY_NODE" =~ ^/[a-zA-Z0-9_./-]+$ ]] || { echo 'Node 路径必须为不含特殊字符的绝对路径。' >&2; exit 1; }
-if [[ -n "$RELAY_CHROME" ]]; then
-  [[ "$RELAY_CHROME" =~ ^/[a-zA-Z0-9_./-]+$ && -x "$RELAY_CHROME" ]] || { echo 'Chrome 路径无效。' >&2; exit 1; }
-fi
 RELAY_NPM="$(dirname "$RELAY_NODE")/npm"
 [[ -x "$RELAY_NPM" ]] || { echo 'Node 同目录中缺少 npm。' >&2; exit 1; }
 (cd "$RELAY_ROOT"; PATH="$(dirname "$RELAY_NODE"):$PATH" "$RELAY_NPM" ci --omit=dev --ignore-scripts --no-audit --no-fund)
 if [[ ! -e "$RELAY_CONFIG/env" ]]; then
   printf 'IMAGE_SEARCH_RELAY_TOKEN=%s\n' "$("$RELAY_NODE" -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')" > "$RELAY_CONFIG/env"
-fi
-if [[ -n "$RELAY_CHROME" ]]; then
-  # 仅更新浏览器路径，保留已有中转令牌。
-  sed '/^IMAGE_SEARCH_CHROME=/d' "$RELAY_CONFIG/env" > "$RELAY_CONFIG/env.tmp"
-  printf 'IMAGE_SEARCH_CHROME=%s\n' "$RELAY_CHROME" >> "$RELAY_CONFIG/env.tmp"
-  mv "$RELAY_CONFIG/env.tmp" "$RELAY_CONFIG/env"
 fi
 chmod 600 "$RELAY_CONFIG/env"
 cat > "$RELAY_UNITS/qq-image-search-relay.service" <<EOF
@@ -70,9 +59,7 @@ RestartSec=5
 TimeoutStopSec=15
 MemoryMax=900M
 UMask=0077
-# systemd 用户服务的 PrivateTmp 在 Ubuntu 24.04 上会阻止 Chrome 沙箱启动。
-# Chrome 使用模块创建的 0700 临时目录，并继续保留自身沙箱。
-PrivateTmp=false
+PrivateTmp=true
 
 [Install]
 WantedBy=default.target
