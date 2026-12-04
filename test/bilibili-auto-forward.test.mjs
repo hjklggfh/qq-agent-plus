@@ -9,22 +9,39 @@ import { SendQueue } from '../src/onebot/sender.js';
 
 test('B站链接识别支持主站、短链并去重', () => {
   const feature = new BilibiliAutoForward({ getConfig: () => ({ bilibili: { enabled: true } }) });
-  assert.deepEqual(feature.extractUrls('https://www.bilibili.com/video/BV1xx https://b23.tv/abc https://b23.tv/abc'), [
-    'https://www.bilibili.com/video/BV1xx', 'https://b23.tv/abc'
+  assert.deepEqual(feature.extractUrls('https://www.bilibili.com/video/BV1xx https://b23.tv/abc https://b23.tv/abc https://bili2233.cn/uY8ivYj bili2233.cn/J4aGZ3E'), [
+    'https://www.bilibili.com/video/BV1xx',
+    'https://b23.tv/abc',
+    'https://bili2233.cn/uY8ivYj',
+    'https://bili2233.cn/J4aGZ3E'
   ]);
-  assert.deepEqual(feature.extractUrls('https://example.com/video'), []);
+  assert.deepEqual(feature.extractUrls('https://example.com/video https://evilbili2233.cn/abc'), []);
 });
 
-test('B站链接识别支持 QQ json/xml 分享卡片', () => {
+test('B站链接识别支持 QQ json/xml 分享卡片（含 bili2233.cn 小程序卡片）', () => {
   const feature = new BilibiliAutoForward({ getConfig: () => ({ bilibili: { enabled: true } }) });
   const jsonCard = JSON.stringify({
     meta: { detail_1: { title: '视频标题', qqdocurl: 'https://b23.tv/card-link' } }
   });
+  const miniappBili2233 = JSON.stringify({
+    app: 'com.tencent.miniapp_01',
+    meta: {
+      detail_1: {
+        appid: '1109937557',
+        title: '哔哩哔哩',
+        url: 'm.q.qq.com/a/s/9736dedfa8548e1f4cd8d292bc1ea2e1',
+        qqdocurl: 'https://bili2233.cn/uY8ivYj'
+      }
+    }
+  });
   assert.deepEqual(feature.extractUrlsFromSegments([
     { type: 'json', data: { data: jsonCard } },
+    { type: 'json', data: { data: miniappBili2233 } },
     { type: 'xml', data: { data: '<item url="https://www.bilibili.com/video/BV1card" />' } }
   ]), [
-    'https://b23.tv/card-link', 'https://www.bilibili.com/video/BV1card'
+    'https://b23.tv/card-link',
+    'https://bili2233.cn/uY8ivYj',
+    'https://www.bilibili.com/video/BV1card'
   ]);
 });
 
@@ -173,4 +190,39 @@ test('清空进程去重后仍经稳定外发ID拦截outbox未知发送', async 
   await f.run();
   assert.equal(protocolCalls, 0);
   assert.equal(f.feature.seen.size, 1);
+});
+
+test('bili2233.cn 小程序卡片可端到端展开并转发，同视频换 b23.tv 仍防重', async (t) => {
+  const f = await forwardingFixture(t);
+  const prevFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === 'https://bili2233.cn/uY8ivYj' || url === 'https://b23.tv/sameVid') {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://www.bilibili.com/video/BV1iFnb6tE5V?share_source=QQ' }
+      });
+    }
+    return prevFetch(url, options);
+  });
+  const card = JSON.stringify({
+    app: 'com.tencent.miniapp_01',
+    meta: { detail_1: { title: '哔哩哔哩', qqdocurl: 'https://bili2233.cn/uY8ivYj' } }
+  });
+  f.feature.handleMessage({
+    chatKey: 'group:976928104',
+    text: '[卡片[QQ小程序]测试视频]',
+    segments: [{ type: 'json', data: { data: card } }],
+    messageId: '-902138226'
+  });
+  for (let i = 0; i < 400 && f.feature.running; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  f.feature.handleMessage({
+    chatKey: 'group:976928104',
+    text: 'https://b23.tv/sameVid',
+    messageId: '-902138227'
+  });
+  for (let i = 0; i < 400 && f.feature.running; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(f.videoCalls.length, 1);
+  assert.equal(f.previewCalls.length, 1);
+  assert.equal(f.previewCalls[0].options.replyToMessageId, '-902138226');
+  assert.equal(f.logs.some(text => text.includes('跳过六小时内同一视频的重复链接')), true);
 });

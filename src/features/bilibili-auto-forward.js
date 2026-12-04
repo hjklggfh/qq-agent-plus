@@ -6,6 +6,7 @@ import { classifyTransportFailure } from '../onebot/sender.js';
 import { formatGroupNetworkError } from '../core/error-explain.js';
 import { safeFetchPublicBinary } from '../llm/safe-fetch.js';
 import {
+  BILI_SHORT_HOSTS, isAllowedBiliHost,
   pickBiliLink, pickBareVideoToken, resolveLink, fetchVideoInfo, getPlayUrl,
   downloadVideo, searchVideos, safeFileName, shareCaption, videoDetailCaption, qualityLabel
 } from './bilibili-api.js';
@@ -22,7 +23,7 @@ import {
   removeMediaJobLater
 } from './media-forward-common.js';
 
-const BARE_BILI_HOSTS = ['b23.tv', 'www.bilibili.com', 'm.bilibili.com', 'bilibili.com', 't.bilibili.com'];
+const BARE_BILI_HOSTS = [...BILI_SHORT_HOSTS, 'www.bilibili.com', 'm.bilibili.com', 'bilibili.com', 't.bilibili.com'];
 const BILI_TRACKING_PARAMS = new Set([
   'spm_id_from', 'vd_source', 'buvid', 'from_spmid', 'mid', 'share_source', 'share_medium',
   'share_plat', 'share_session_id', 'share_tag', 'share_times', 'timestamp', 'unique_k',
@@ -33,9 +34,8 @@ const BILI_TRACKING_PARAMS = new Set([
 function isAllowedBiliUrl(raw) {
   try {
     const u = new URL(raw);
-    const host = u.hostname.toLowerCase();
-    const allowedHost = host === 'bilibili.com' || host.endsWith('.bilibili.com') || host === 'b23.tv' || host.endsWith('.b23.tv');
-    if (!allowedHost) return false;
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (!isAllowedBiliHost(u.hostname)) return false;
     return u.pathname.length > 1 || u.search.length > 1;
   } catch {
     return false;

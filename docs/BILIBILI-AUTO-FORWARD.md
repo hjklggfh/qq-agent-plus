@@ -6,7 +6,7 @@ B 站与抖音自动转发是宿主内置的扩展能力，统一归口在设置
 
 收到聊天消息后（入库之后、不触发大模型，不消耗 token）：
 
-1. **B 站**：识别文本或 QQ `json` / `xml` / `share` / `link` 卡片中的 B 站链接（`bilibili.com/video/BV...`、`av...`、番剧单集 `/bangumi/play/ep...`、`b23.tv/...` 短链及不带协议头的裸链接），自动展开短链并剥离追踪参数（如 `spm_id_from`、`vd_source`）。
+1. **B 站**：识别文本或 QQ `json` / `xml` / `share` / `link` 卡片中的 B 站链接（`bilibili.com/video/BV...`、`av...`、番剧单集 `/bangumi/play/ep...`、`b23.tv/...` / `bili2233.cn/...` 等官方短链及不带协议头的裸链接），自动展开短链并剥离追踪参数（如 `spm_id_from`、`vd_source`）。
 2. **抖音**：识别文本、口令文案与 QQ 分享卡片中的抖音链接（`v.douyin.com/...`、`/video/<id>`、`/note/<id>`、`/slides/<id>`、`?modal_id=<id>`、`iesdouyin.com/share/...` 及裸链接）。
 3. **匿名会话与元信息校验**：
    - B 站优先通过 `/x/frontend/finger/spi` 领取匿名指纹校验视频/番剧元信息与直链流，遇到画质超限时自动向下尝试更低清晰度（`32 -> 16 -> 6`）。

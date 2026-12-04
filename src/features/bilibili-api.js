@@ -84,8 +84,39 @@ async function getVideoJson(url, { timeoutMs = 15000 } = {}) {
 const BV_RE = /BV[0-9A-Za-z]{10}/;
 const AV_RE = /av(\d{3,})/i;
 
+/** B 站官方短链域名（均通过 302 Location 跳转至 bilibili.com）。 */
+export const BILI_SHORT_HOSTS = Object.freeze([
+  'b23.tv',
+  'bili2233.cn',
+  'bili22.cn',
+  'bili33.cn',
+  'bili23.cn',
+  'b22.top',
+  'acg.tv'
+]);
+
+const SHORT_HOST_PATTERN = BILI_SHORT_HOSTS.map((h) => h.replace(/\./g, '\\.')).join('|');
+const BILI_WITH_PROTO_RE = new RegExp(
+  `https?:\\/\\/(?:(?:www\\.|m\\.|t\\.)?bilibili\\.com|(?:www\\.)?(?:${SHORT_HOST_PATTERN}))\\/[^\\s"'<>“”‘’【】「」『』《》（）()[\\]\`\\u3000-\\u303f\\u3400-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef]+`,
+  'i'
+);
+const BILI_BARE_RE = new RegExp(
+  `(?<![/?&=@A-Za-z0-9._-])(?:(?:www\\.|m\\.)?bilibili\\.com|${SHORT_HOST_PATTERN})\\/[A-Za-z0-9_\\-/?=&.%]+`,
+  'i'
+);
+
+export function isBiliShortHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
+  return BILI_SHORT_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+export function isAllowedBiliHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
+  return host === 'bilibili.com' || host.endsWith('.bilibili.com') || isBiliShortHost(host);
+}
+
 /**
- * 从任意文本里抠出第一个 B 站链接（含裸 b23.tv，分享文案常把协议头吃掉）。
+ * 从任意文本里抠出第一个 B 站链接（含裸 b23.tv / bili2233.cn 等官方短链，分享文案常把协议头吃掉）。
  *
  * ⚠️ 这里**故意不认裸 BV 号**。本函数是"自动转发"的触发器，对每条群消息都会跑，
  * 认得太宽会让普通聊天里偶然出现的 BV 字样触发一次真实下载。裸 BV 号由
@@ -93,9 +124,9 @@ const AV_RE = /av(\d{3,})/i;
  */
 export function pickBiliLink(text) {
   const s = String(text || '');
-  const withProto = s.match(/https?:\/\/(?:www\.|m\.|t\.)?(?:bilibili\.com|b23\.tv)\/[^\s"'<>“”‘’【】「」『』《》（）()[\]`\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]+/i);
+  const withProto = s.match(BILI_WITH_PROTO_RE);
   if (withProto) return withProto[0].replace(/[.,;:]+$/, '').replace(/\/+$/, '');
-  const bare = s.match(/(?<![A-Za-z0-9._-])(?:b23\.tv|(?:www\.|m\.)?bilibili\.com)\/[A-Za-z0-9_\-/?=&.%]+/i);
+  const bare = s.match(BILI_BARE_RE);
   return bare ? `https://${bare[0]}`.replace(/[.,;:]+$/, '').replace(/\/+$/, '') : '';
 }
 
@@ -155,26 +186,51 @@ export function parseBiliUrl(rawUrl) {
 }
 
 /**
- * 短链 → 真实链接。b23.tv 是 302 跳转，可直接从 Location 读出。
- * 用 redirect:'manual' 而不是 follow：省一次整页请求，也避免被跳去 App 引导页。
+ * 短链 → 真实链接。b23.tv / bili2233.cn 等 B 站官方短链均返回 302 跳转，可直接从 Location 读出。
+ * 用 redirect:'manual' 而不是 follow：省一次整页请求，也避免被跳去 App 引导页；
+ * 仅按 URL 主机名校验官方短链白名单，最多追踪 2 跳短链重定向。
  */
 export async function expandShortLink(url, { timeoutMs = 10000 } = {}) {
-  const s = String(url || '');
-  if (!/b23\.tv/i.test(s)) return { ok: true, url: s, expanded: false };
+  const s = String(url || '').trim();
+  let current;
   try {
-    const res = await fetch(s, { headers: apiHeaders(), redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
-    try {
-      const loc = res.headers.get('location');
-      // 302/301/307 且 Location 里有 BV/av 才算成功
-      if (loc && /bilibili\.com\/(video|bangumi)/i.test(loc)) return { ok: true, url: loc, expanded: true };
-      if (loc) return { ok: true, url: loc, expanded: true };
-      return { ok: false, error: `短链未返回跳转（HTTP ${res.status}）` };
-    } finally {
-      await res.body?.cancel().catch(() => {});
-    }
-  } catch (error) {
-    return { ok: false, error: `短链解析失败：${error?.message ?? error}` };
+    current = new URL(s);
+  } catch {
+    return { ok: true, url: s, expanded: false };
   }
+  if (!/^https?:$/i.test(current.protocol) || !isBiliShortHost(current.hostname)) {
+    return { ok: true, url: s, expanded: false };
+  }
+  let expanded = false;
+  for (let hop = 0; hop < 2; hop += 1) {
+    try {
+      const res = await fetch(current.toString(), {
+        headers: apiHeaders(),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      let loc = '';
+      try {
+        loc = res.headers.get('location') || '';
+      } finally {
+        await res.body?.cancel().catch(() => {});
+      }
+      if (!loc) return { ok: false, error: `短链未返回跳转（HTTP ${res.status}）` };
+      const next = new URL(loc, current);
+      if (!/^https?:$/i.test(next.protocol)) {
+        return { ok: false, error: '短链跳转目标协议不受支持' };
+      }
+      expanded = true;
+      const nextStr = next.toString();
+      if (/bilibili\.com\/(video|bangumi)/i.test(nextStr) || !isBiliShortHost(next.hostname)) {
+        return { ok: true, url: nextStr, expanded };
+      }
+      current = next;
+    } catch (error) {
+      return { ok: false, error: `短链解析失败：${error?.message ?? error}` };
+    }
+  }
+  return { ok: true, url: current.toString(), expanded };
 }
 
 /** 一步到位：任意链接 → 归一标识（短链自动展开）。 */
