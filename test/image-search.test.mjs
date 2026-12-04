@@ -8,7 +8,7 @@ import { IMAGE_SEARCH_ATTACH_MAX, IMAGE_SEARCH_LIMIT_MAX, imageSearchConfig, val
 import { imageSearchCommand, searchSegments } from '../src/features/image-search/command.js';
 import { boundedBody, formatFindReply, formatSearchReply } from '../src/features/image-search/common.js';
 import { parseYandex, parseTrace, searchProvider, providerRequest } from '../src/features/image-search/providers.js';
-import { animeTraceSearch, DEFAULT_ANIMETRACE_MODEL, parseAnimeTrace, resetAnimeTraceModelCache, resolveAnimeTraceModel } from '../src/features/image-search/animetrace.js';
+import { animeTraceSearch, cropAnimeTraceBox, DEFAULT_ANIMETRACE_MODEL, parseAnimeTrace, resetAnimeTraceModelCache, resolveAnimeTraceModel } from '../src/features/image-search/animetrace.js';
 import { parseSerpApiRows, prepareSerpApiImage, serpApiLens } from '../src/features/image-search/serpapi.js';
 import { ImageSearchManager } from '../src/features/image-search/manager.js';
 import { createImageSearchRelay } from '../src/features/image-search/relay.js';
@@ -456,14 +456,30 @@ test('指定平台不回退，全部查询跳过关闭的平台；找番剧联�
   assert.match(f.sends.at(-1)[1][0], /保登心愛/);
 });
 
-test('找番剧开启附图时双路命中合卡，仅 AnimeTrace 命中直发文字，无中转仍可直连 AnimeTrace', async (t) => {
+test('找番剧开启附图时双路或仅 AnimeTrace 命中均发合并转发卡片，并裁出人物局部图', async (t) => {
+  const sharp = (await import('sharp')).default;
+  const realPng = await sharp({ create: { width: 200, height: 120, channels: 3, background: { r: 80, g: 140, b: 220 } } }).png().toBuffer();
+  const croppedDirect = await cropAnimeTraceBox({ buffer: realPng, type: 'image/png' }, [0.1, 0.1, 0.5, 0.8]);
+  assert.ok(Buffer.isBuffer(croppedDirect) && croppedDirect.length > 0);
+  assert.equal(await cropAnimeTraceBox({ buffer: realPng, type: 'image/png' }, [0.5, 0.5, 0.5, 0.5]), null);
+
   const forwarded = [];
   const f = fixture(t, {
+    download: async () => ({ buffer: realPng }),
     forward: async (...args) => forwarded.push(args),
     fetchImpl: async (_url, options) => Response.json({
       platform: options.headers['x-search-platform'],
       status: 'ok',
       results: [{ title: '点兔', url: 'https://anilist.co/anime/21034', episode: 1, similarity: 0.96, from: 10, to: 15 }]
+    }),
+    animeTraceSearch: async () => ({
+      platform: 'animetrace',
+      status: 'ok',
+      model: DEFAULT_ANIMETRACE_MODEL,
+      isAi: false,
+      results: [
+        { title: '保登心愛（ご注文はうさぎですか？）', character: '保登心愛', work: 'ご注文はうさぎですか？', candidates: [{ character: '保登心愛', work: 'ご注文はうさぎですか？' }], box: [0.1, 0.1, 0.45, 0.8], notConfident: false, isAi: false, url: '' }
+      ]
     })
   });
   f.config.imageSearch.sendImages = true;
@@ -472,29 +488,48 @@ test('找番剧开启附图时双路命中合卡，仅 AnimeTrace 命中直发�
   assert.equal(forwarded.length, 1);
   assert.equal(forwarded[0][1].label, '找番剧结果');
   const animeNode = forwarded[0][1].nodes.find((n) => /保登心愛/.test(n.data.content[0].data.text));
-  assert.ok(animeNode, '合并转发卡片应包含 AnimeTrace 角色文字节点');
+  assert.ok(animeNode, '合并转发卡片应包含 AnimeTrace 角色节点');
+  assert.equal(animeNode.data.content.some((p) => p.type === 'image' && /^base64:\/\//.test(p.data.file)), true, '应附带裁剪的人物区域图');
   assert.doesNotMatch(animeNode.data.content.map((p) => p.data.text || '').join(''), /未附图/);
 
-  // 仅 AnimeTrace 命中（例如 Galgame CG，trace 无结果）：不发空转发卡片，直接发普通文字
+  // 仅 AnimeTrace 命中（例如 Galgame CG，trace 无结果）：开启附图时同样发合并转发卡片，每人一个带裁剪图节点
   const fOnlyAnime = fixture(t, {
+    download: async () => ({ buffer: realPng }),
     forward: async (...args) => forwarded.push(args),
-    fetchImpl: async (_url, options) => Response.json({ platform: options.headers['x-search-platform'], status: 'empty', message: '未找到达到相似度门槛的动画结果', results: [] })
+    fetchImpl: async (_url, options) => Response.json({ platform: options.headers['x-search-platform'], status: 'empty', message: '未找到达到相似度门槛的动画结果', results: [] }),
+    animeTraceSearch: async () => ({
+      platform: 'animetrace',
+      status: 'ok',
+      model: DEFAULT_ANIMETRACE_MODEL,
+      isAi: false,
+      results: [
+        { title: '朝武芳乃（千恋＊万花）', character: '朝武芳乃', work: '千恋＊万花', candidates: [{ character: '朝武芳乃', work: '千恋＊万花' }], box: [0.05, 0.1, 0.45, 0.9], notConfident: false, isAi: false, url: '' },
+        { title: '常陸茉子（千恋＊万花）', character: '常陸茉子', work: '千恋＊万花', candidates: [{ character: '常陸茉子', work: '千恋＊万花' }], box: [0.5, 0.15, 0.95, 0.9], notConfident: true, isAi: false, url: '' }
+      ]
+    })
   });
   fOnlyAnime.config.imageSearch.sendImages = true;
   await fOnlyAnime.manager.start(imageSearchCommand(imageMessage('找番剧')), 'group:100001', 11);
   await fOnlyAnime.manager.task;
-  assert.equal(forwarded.length, 1, '仅 AnimeTrace 命中不应发转发卡片');
-  assert.equal(fOnlyAnime.sends.length, 1);
-  assert.match(fOnlyAnime.sends[0][1][0], /保登心愛/);
+  assert.equal(forwarded.length, 2, '仅 AnimeTrace 命中且开启附图时也应发合并转发卡片');
+  assert.equal(fOnlyAnime.sends.length, 0);
+  const onlyNodes = forwarded[1][1].nodes;
+  assert.equal(onlyNodes.length, 3);
+  assert.match(onlyNodes[0].data.content[0].data.text, /未找到达到相似度门槛的动画结果/);
+  assert.match(onlyNodes[1].data.content[0].data.text, /1\. 朝武芳乃/);
+  assert.equal(onlyNodes[1].data.content.some((p) => p.type === 'image'), true);
+  assert.match(onlyNodes[2].data.content[0].data.text, /2\. 常陸茉子/);
+  assert.equal(onlyNodes[2].data.content.some((p) => p.type === 'image'), true);
 
-  // 未配置中转时，找番剧依然可直连执行 AnimeTrace
+  // 未配置中转且关闭附图时，找番剧依然可直连执行 AnimeTrace 并返回文字
+  fOnlyAnime.config.imageSearch.sendImages = false;
   fOnlyAnime.config.imageSearch.relayUrl = '';
   fOnlyAnime.config.imageSearch.relayToken = '';
   await fOnlyAnime.manager.start(imageSearchCommand(imageMessage('找番剧')), 'group:100001', 12);
   await fOnlyAnime.manager.task;
-  assert.equal(fOnlyAnime.sends.length, 2);
-  assert.match(fOnlyAnime.sends[1][1][0], /尚未配置搜图中转/);
-  assert.match(fOnlyAnime.sends[1][1][0], /保登心愛/);
+  assert.equal(fOnlyAnime.sends.length, 1);
+  assert.match(fOnlyAnime.sends[0][1][0], /尚未配置搜图中转/);
+  assert.match(fOnlyAnime.sends[0][1][0], /朝武芳乃/);
 });
 
 test('引用图片只读本会话已入库消息，禁止猜ID读取其他会话', async (t) => {

@@ -1,6 +1,7 @@
 import { MAX_IMAGE_BYTES, boundedBody, formatSearchReply, publicLink } from './common.js';
 import { imageType } from '../../core/image-type.js';
 import { DEFAULT_IMAGE_SEARCH_CONFIG, IMAGE_SEARCH_ATTACH_MAX } from './config.js';
+import { cropAnimeTraceBox } from './animetrace.js';
 
 // 图片只在内存中组装；历史与 outbox 元数据均不保存图片或 base64。
 export async function searchResultNodes(reports, settings, options) {
@@ -17,8 +18,19 @@ export async function searchResultNodes(reports, settings, options) {
   for (const report of reports) {
     if (report.status !== 'ok') continue;
     if (report.platform === 'animetrace') {
-      if (report.results?.length) {
-        nodes.push(node([text(formatSearchReply([report], settings.limit, formatOptions))]));
+      for (const [idx, row] of (report.results || []).slice(0, settings.limit).entries()) {
+        const single = { ...report, isAi: idx === 0 ? report.isAi : false, results: [row] };
+        const content = [text(formatSearchReply([single], 1, { ...formatOptions, startIndex: idx }))];
+        if (options.sourceImage && Array.isArray(row.box) && attempts < maxImages && remaining > 0 && !signal.aborted) {
+          attempts++;
+          const cropped = await cropAnimeTraceBox(options.sourceImage, row.box, remaining);
+          if (cropped) {
+            remaining -= cropped.length;
+            content.push(text('\n识别人物区域：'));
+            content.push({ type: 'image', data: { file: `base64://${cropped.toString('base64')}` } });
+          }
+        }
+        nodes.push(node(content));
       }
       continue;
     }

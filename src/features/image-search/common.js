@@ -51,13 +51,14 @@ export function formatSearchReply(reports, limit = 3, options = {}) {
     lines.push(`\n${label}`);
     if (report.platform === 'animetrace') {
       if (report.isAi === true) lines.push('AI 绘图检测：疑似 AI 生成图片');
+      const offset = Number.isInteger(options.startIndex) && options.startIndex >= 0 ? options.startIndex : 0;
       for (const [i, row] of (report.results || []).slice(0, limit).entries()) {
         const character = cleanTitle(row.character, 80);
         const work = cleanTitle(row.work, 100);
         const primary = character && work
           ? `${character} — 《${work}》`
           : cleanTitle(row.title) || character || work || '未知角色';
-        lines.push(`${i + 1}. ${primary}${row.notConfident ? '（置信度较低）' : ''}`);
+        lines.push(`${offset + i + 1}. ${primary}${row.notConfident ? '（置信度较低）' : ''}`);
         const backups = Array.isArray(row.candidates)
           ? row.candidates.slice(1, 3).map(formatCandidatePair).filter(Boolean)
           : [];

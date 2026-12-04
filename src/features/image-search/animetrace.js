@@ -99,6 +99,54 @@ export async function resolveAnimeTraceModel(options = {}) {
   }
 }
 
+function normalizeBox(raw) {
+  if (!Array.isArray(raw) || raw.length !== 4) return null;
+  const coords = raw.map(Number);
+  if (coords.some((n) => !Number.isFinite(n))) return null;
+  const x1 = Math.max(0, Math.min(1, Math.min(coords[0], coords[2])));
+  const y1 = Math.max(0, Math.min(1, Math.min(coords[1], coords[3])));
+  const x2 = Math.max(0, Math.min(1, Math.max(coords[0], coords[2])));
+  const y2 = Math.max(0, Math.min(1, Math.max(coords[1], coords[3])));
+  if (x2 - x1 < 0.01 || y2 - y1 < 0.01) return null;
+  return [x1, y1, x2, y2];
+}
+
+export async function cropAnimeTraceBox(image, box, maxBytes = 1024 * 1024) {
+  const norm = normalizeBox(box);
+  if (!image?.buffer?.length || !norm || !Number.isFinite(maxBytes) || maxBytes < 1024) return null;
+  try {
+    let sourceBuffer = image.buffer;
+    const meta = await sharp(sourceBuffer, { pages: 1, limitInputPixels: 40_000_000 }).metadata();
+    let width = meta.width;
+    let height = meta.height;
+    if (meta.orientation && meta.orientation >= 2) {
+      const rotated = await sharp(sourceBuffer, { pages: 1, limitInputPixels: 40_000_000 })
+        .rotate()
+        .toBuffer({ resolveWithObject: true });
+      sourceBuffer = rotated.data;
+      width = rotated.info.width;
+      height = rotated.info.height;
+    }
+    if (!width || !height || width < 4 || height < 4) return null;
+    const [x1, y1, x2, y2] = norm;
+    const padX = (x2 - x1) * 0.08;
+    const padY = (y2 - y1) * 0.08;
+    const left = Math.max(0, Math.min(width - 1, Math.floor((x1 - padX) * width)));
+    const top = Math.max(0, Math.min(height - 1, Math.floor((y1 - padY) * height)));
+    const right = Math.max(left + 1, Math.min(width, Math.ceil((x2 + padX) * width)));
+    const bottom = Math.max(top + 1, Math.min(height, Math.ceil((y2 + padY) * height)));
+    const buffer = await sharp(sourceBuffer, { pages: 1, limitInputPixels: 40_000_000 })
+      .extract({ left, top, width: right - left, height: bottom - top })
+      .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    return buffer.length <= maxBytes ? buffer : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseAnimeTrace(data, limit = 3) {
   const isAi = data?.ai === true;
   const boxes = Array.isArray(data?.data) ? data.data : [];
@@ -127,6 +175,7 @@ export function parseAnimeTrace(data, limit = 3) {
       character: primary.character,
       work: primary.work,
       candidates: candidates.slice(0, 3),
+      box: normalizeBox(box?.box),
       notConfident: box?.not_confident === true,
       isAi,
       url: ''

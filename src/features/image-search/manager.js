@@ -179,9 +179,9 @@ export class ImageSearchManager {
       record.status = reports.some((r) => r.status === 'ok' && r.results.length) ? 'done' : 'no-result';
       record.finishedAt = new Date().toISOString();
       this.save();
-      const hasForwardable = reports.some((r) => r.status === 'ok' && r.platform !== 'animetrace' && r.results.length);
+      const hasForwardable = reports.some((r) => r.status === 'ok' && r.results.length);
       const nodes = command.mode !== 'find' && settings.sendImages && this.forward && hasForwardable
-        ? await searchResultNodes(reports, settings, { signal, fetch: this.fetch, selfId: this.onebot.selfId, name: this.onebot.selfNickname, mode: command.mode }) : null;
+        ? await searchResultNodes(reports, settings, { signal, fetch: this.fetch, selfId: this.onebot.selfId, name: this.onebot.selfNickname, mode: command.mode, sourceImage: image }) : null;
       this.enforce();
       if (this.settings().enabled && this.canRun(chatKey) && !signal.aborted) {
         // 发送结果未知时由既有 outbox 管理，不重试或自动重跑搜索。
