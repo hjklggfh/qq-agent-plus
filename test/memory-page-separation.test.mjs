@@ -12,7 +12,7 @@ const people = read('ui/global-memory.js');
 const session = read('ui/session-memory-view.js');
 
 test('memory navigation exposes independent session and person pages', () => {
-  assert.match(index, /data-tab="memory"[^>]*>.*记忆/);
+  assert.match(index, /<button\b[^>]*data-tab="memory"[^>]*>(?:(?!<\/button>)[\s\S])*?记忆/);
   assert.match(index, /data-memory-tab="memory">会话记忆<\/button>/);
   assert.match(index, /data-memory-tab="people-memory">人物记忆<\/button>/);
   assert.match(index, /id="view-memory"/);
