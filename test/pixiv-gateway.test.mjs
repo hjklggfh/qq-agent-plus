@@ -49,10 +49,11 @@ print(server.server_address[1],flush=True);server.serve_forever()
   assert.notEqual(first.split('\r\n\r\n')[1], second.split('\r\n\r\n')[1]);
 });
 
-test('SSH小批次最多复用三次，超龄空闲及时关闭，忙碌连接不被其他请求共享', { skip: !available }, () => {
+test('SSH连接池默认按新阈值复用，超龄空闲及时关闭，忙碌连接不共享且异常连接即时淘汰', { skip: !available }, () => {
   const script = load + `
+assert m.DEFAULT_BATCH_SIZE == 30 and m.DEFAULT_MAX_AGE == 180 and m.DEFAULT_IDLE_SECONDS == 30
 now=[0.0]
-pool=m.TransportPool(m.ssh_command('ubuntu@example.com','key','known'),clock=lambda:now[0],background=False)
+pool=m.TransportPool(m.ssh_command('ubuntu@example.com','key','known'),batch_size=3,max_age=10,idle_seconds=3,clock=lambda:now[0],background=False)
 try:
  first=pool.acquire();other=pool.acquire();assert first is not other
  pool.release(first);pool.release(other)
@@ -62,9 +63,21 @@ try:
  now[0]=4;pool.sweep();assert not pool.entries
  live=pool.acquire();now[0]=20;pool.sweep();assert live in pool.entries
  pool.release(live);assert not pool.entries
+ healthy_entry=pool.acquire();bad_entry=pool.acquire()
+ pool.release(bad_entry, healthy=False)
+ assert bad_entry not in pool.entries and healthy_entry in pool.entries
+ pool.release(healthy_entry, healthy=True)
+ assert healthy_entry in pool.entries
 finally:pool.close()
 assert not m.Path(pool.root.name).exists()
 `;
   const result = spawnSync(python, ['-B', '-c', script, source], { encoding: 'utf8', timeout: 10000 });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('PID网关校验新增CLI复用参数边界', { skip: !available }, () => {
+  for (const extra of [['--batch-size', '0'], ['--batch-size', '101'], ['--max-age', '4'], ['--max-age', '601'], ['--idle-seconds', '0'], ['--idle-seconds', '301']]) {
+    const result = spawnSync(python, ['-B', source, '--host', 'ubuntu@example.com', '--key', 'key', '--known-hosts', 'known', ...extra], { encoding: 'utf8', timeout: 10000 });
+    assert.notEqual(result.status, 0, `expected failure for ${extra.join(' ')}`);
+  }
 });

@@ -15,10 +15,14 @@ import threading
 import time
 
 SLOTS = threading.BoundedSemaphore(8)
+DEFAULT_BATCH_SIZE = 30
+DEFAULT_MAX_AGE = 180
+DEFAULT_IDLE_SECONDS = 30
 
 
 class TransportPool:
-    def __init__(self, command, batch_size=3, max_age=10, idle_seconds=3,
+    def __init__(self, command, batch_size=DEFAULT_BATCH_SIZE,
+                 max_age=DEFAULT_MAX_AGE, idle_seconds=DEFAULT_IDLE_SECONDS,
                  clock=time.monotonic, background=True):
         self.command = command
         self.batch_size = batch_size
@@ -35,7 +39,8 @@ class TransportPool:
             self.reaper.start()
 
     def _expired(self, entry, now):
-        return (entry['uses'] >= self.batch_size or now - entry['born'] >= self.max_age
+        return (entry.get('unhealthy') or entry['uses'] >= self.batch_size
+                or now - entry['born'] >= self.max_age
                 or now - entry['last'] >= self.idle_seconds
                 or entry['process'] is not None and entry['process'].poll() is not None)
 
@@ -81,17 +86,19 @@ class TransportPool:
                                          '-o', 'ControlPersist=no', self.command[-1]]
             entry['process'] = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + 18
             while not Path(entry['path']).exists():
                 if entry['process'].poll() is not None or time.monotonic() > deadline:
                     raise OSError('SSH transport startup failed')
                 time.sleep(.02)
         return self.command[:-3] + ['-S', entry['path'], '-o', 'ControlMaster=no'] + self.command[-3:]
 
-    def release(self, entry):
+    def release(self, entry, healthy=True):
         with self.lock:
             entry['busy'] = False
             entry['last'] = self.clock()
+            if not healthy:
+                entry['unhealthy'] = True
         self.sweep()
 
     def _reap(self):
@@ -115,7 +122,7 @@ def ssh_command(host, key, known_hosts):
             '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
             '-o', 'StrictHostKeyChecking=yes',
             '-o', 'UserKnownHostsFile=' + str(Path(known_hosts).expanduser()),
-            '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
+            '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15',
             '-o', 'ServerAliveCountMax=2', '-o', 'IPQoS=none',
             '-W', '127.0.0.1:3222', host]
 
@@ -127,6 +134,9 @@ class Handler(socketserver.BaseRequestHandler):
         child = None
         lease = None
         pool = getattr(self.server, 'pool', None)
+        received_from_remote = False
+        had_error = False
+        timed_out = False
         try:
             self.request.settimeout(15)
             lease = pool.acquire() if pool else None
@@ -136,11 +146,13 @@ class Handler(socketserver.BaseRequestHandler):
             while True:
                 ready, _, _ = select.select([self.request, child.stdout], [], [], 120)
                 if not ready:
+                    timed_out = True
                     break
                 if child.stdout in ready:
                     data = os.read(child.stdout.fileno(), 65536)
                     if not data:
                         break
+                    received_from_remote = True
                     self.request.sendall(data)
                 if self.request in ready:
                     data = self.request.recv(65536)
@@ -149,8 +161,9 @@ class Handler(socketserver.BaseRequestHandler):
                     child.stdin.write(data)
                     child.stdin.flush()
         except (OSError, ValueError):
-            pass
+            had_error = True
         finally:
+            remote_failed = child is None or child.poll() not in (None, 0)
             if child:
                 if child.poll() is None:
                     child.terminate()
@@ -162,7 +175,9 @@ class Handler(socketserver.BaseRequestHandler):
                 child.stdin.close()
                 child.stdout.close()
             if lease is not None:
-                pool.release(lease)
+                healthy = (not had_error and not timed_out
+                           and not remote_failed and received_from_remote)
+                pool.release(lease, healthy=healthy)
             SLOTS.release()
 
 
@@ -180,14 +195,23 @@ def main():
     parser.add_argument('--key', required=True)
     parser.add_argument('--known-hosts', required=True)
     parser.add_argument('--port', type=int, default=3222)
-    parser.add_argument('--batch-size', type=int, default=3)
+    parser.add_argument('--batch-size', type=int, default=DEFAULT_BATCH_SIZE)
+    parser.add_argument('--max-age', type=int, default=DEFAULT_MAX_AGE)
+    parser.add_argument('--idle-seconds', type=int, default=DEFAULT_IDLE_SECONDS)
     options = parser.parse_args()
     if not 1 <= options.port <= 65535:
         parser.error('Invalid port')
-    if not 1 <= options.batch_size <= 3:
-        parser.error('Batch size must be between 1 and 3')
+    if not 1 <= options.batch_size <= 100:
+        parser.error('Batch size must be between 1 and 100')
+    if not 5 <= options.max_age <= 600:
+        parser.error('Max age must be between 5 and 600')
+    if not 1 <= options.idle_seconds <= 300:
+        parser.error('Idle seconds must be between 1 and 300')
     command = ssh_command(options.host, options.key, options.known_hosts)
-    pool = TransportPool(command, batch_size=options.batch_size) if options.batch_size > 1 else None
+    pool = (TransportPool(command, batch_size=options.batch_size,
+                          max_age=options.max_age,
+                          idle_seconds=options.idle_seconds)
+            if options.batch_size > 1 else None)
     try:
         with Server(('127.0.0.1', options.port), Handler) as server:
             server.command = command
