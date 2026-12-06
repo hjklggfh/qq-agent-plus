@@ -526,14 +526,28 @@ function isIncompletePdfRecord(filePath, meta = {}) {
   return false;
 }
 
+function isUnrestoredPdfRecord(meta = {}, { albumId = '', restore = true } = {}) {
+  if (!restore) return false;
+  const id = Number(meta?.id || albumId);
+  if (!Number.isFinite(id) || id < engine.DEFAULT_SCRAMBLE_ID) return false;
+  if (meta && Object.prototype.hasOwnProperty.call(meta, 'scrambleId') && Number(meta.scrambleId || 0) <= 0) {
+    return true;
+  }
+  const pdfPages = Number(meta?.pdf?.pagesOk || meta?.pdf?.pages || 0);
+  if (pdfPages > 0 && Number(meta?.pdf?.restored || 0) === 0) {
+    return true;
+  }
+  return false;
+}
+
 function buildPdfName(albumId, albumName, failCount = 0) {
   const base = engine.sanitizeSegment(`JM${albumId}-${albumName}`, `JM${albumId}`);
   const fail = Number(failCount) || 0;
   return `${base}${fail > 0 ? `（缺${fail}页）` : ''}.pdf`;
 }
 
-/** 在 keepHours 内复用已有 PDF；同时识别它是否完整，残缺版会触发断点补图。 */
-async function findCachedPdf(albumId, keepHours) {
+/** 在 keepHours 内复用已有 PDF；同时识别它是否完整或未还原，残缺/未还原版会触发重新处理。 */
+async function findCachedPdf(albumId, keepHours, { restore = true } = {}) {
   const hours = Number(keepHours);
   if (!Number.isFinite(hours) || hours <= 0) return null;
   const base = path.join(downloadRoot(), `jm-${albumId}`);
@@ -562,9 +576,14 @@ async function findCachedPdf(albumId, keepHours) {
   for (const hit of found) {
     let meta = {};
     try { meta = JSON.parse(await fsp.readFile(path.join(hit.dir, 'metadata.json'), 'utf8')); } catch {}
-    loaded.push({ ...hit, meta, incomplete: isIncompletePdfRecord(hit.path, meta) });
+    loaded.push({
+      ...hit,
+      meta,
+      incomplete: isIncompletePdfRecord(hit.path, meta),
+      unrestored: isUnrestoredPdfRecord(meta, { albumId, restore }),
+    });
   }
-  return loaded.find((item) => !item.incomplete) || loaded[0];
+  return loaded.find((item) => !item.incomplete && !item.unrestored) || loaded[0];
 }
 
 function fetchImpl() {
@@ -902,10 +921,14 @@ async function downloadAlbum({ albumId, chatKey, onProgress, control }) {
     throw new JmOversizeError(`JM${album.id}《${toSimplified(album.name)}》${oversizeReason}`, { stage: 'download' });
   }
 
-  // scramble_id 每次现查（写死会把本来正常的图弄花）
+  // scramble_id 优先现查；全部域名短暂不可用时回退默认阈值 220980，避免静默产出未还原花页
   let scrambleId = 0;
   if (c.restore && chapterResults.length) {
     scrambleId = await api0.fetchScrambleId(chapterResults[0].id);
+    if (!scrambleId) {
+      scrambleId = engine.DEFAULT_SCRAMBLE_ID;
+      warn(`JM${album.id} 获取实时 scramble_id 失败，已回退使用默认阈值 ${scrambleId} 做竖切还原`);
+    }
   }
 
   imageStats.success = totals.ok;
@@ -963,10 +986,11 @@ async function runJob(job) {
   const record = { id: albumId, chatKey, who, ok: false, stage: 'download', startedAt: Date.now() };
 
   try {
-    // ① 优先复用近期已完成的**完整** PDF；若发现本地只有残缺 PDF，则跳过缓存触发断点补下
-    const foundPdf = c.outputFormat === 'pdf' ? await findCachedPdf(albumId, c.keepHours) : null;
-    const cachedPdf = foundPdf && !foundPdf.incomplete ? foundPdf : null;
+    // ① 优先复用近期已完成的**完整且已还原** PDF；若发现残缺或未还原脏缓存，则跳过缓存触发补下/重合成
+    const foundPdf = c.outputFormat === 'pdf' ? await findCachedPdf(albumId, c.keepHours, { restore: c.restore }) : null;
+    const cachedPdf = foundPdf && !foundPdf.incomplete && !foundPdf.unrestored ? foundPdf : null;
     const prevIncomplete = foundPdf && foundPdf.incomplete ? foundPdf : null;
+    const prevUnrestored = foundPdf && !foundPdf.incomplete && foundPdf.unrestored ? foundPdf : null;
     const dl = cachedPdf
       ? {
           cachedPdf,
@@ -983,6 +1007,8 @@ async function runJob(job) {
             const matchName = path.basename(prevIncomplete.path).match(INCOMPLETE_PDF_RE);
             const missText = matchName ? Number(matchName[1]) : miss;
             await say(`🔍 检测到 JM${albumId} 本地版本缺 ${missText} 页，正在尝试单独补下缺失图片…`);
+          } else if (prevUnrestored) {
+            await say(`🔍 检测到 JM${albumId} 本地缓存未完成竖切还原，正在重新还原并合成 PDF…`);
           } else {
             await say(`🔍 开始处理 JM${albumId}…`);
           }
@@ -1036,7 +1062,7 @@ async function runJob(job) {
 
     const prevOkCount = Number(prevIncomplete?.meta?.pagesOk) || 0;
     const noProgressOnIncomplete = Boolean(
-      wantPdf && !dl.cachedPdf && prevIncomplete
+      wantPdf && !dl.cachedPdf && prevIncomplete && !prevIncomplete.unrestored
       && fs.existsSync(prevIncomplete.path)
       && dl.totals.fail > 0 && dl.totals.ok <= prevOkCount,
     );
@@ -1071,7 +1097,11 @@ async function runJob(job) {
         output: outPath,
         quality: c.pdfQuality,
         max_dim: c.pdfMaxDim,
-        chapters: dl.chapters.map((ch) => ({ name: ch.name, pages: ch.pages })),
+        chapters: dl.chapters.map((ch) => ({
+          id: String(ch.id || dl.album.id || ''),
+          name: ch.name,
+          pages: ch.pages,
+        })),
       };
       const pdfStartedAt = Date.now();
       const res = await pdfBridge.runTask({
@@ -1101,7 +1131,8 @@ async function runJob(job) {
             const full = path.join(dl.albumDir, fname);
             if (path.resolve(full) === path.resolve(outPath)) continue;
             if (INCOMPLETE_PDF_RE.test(fname) || /\.part\d+of\d+\.pdf$/i.test(fname)
-              || (prevIncomplete && path.resolve(full) === path.resolve(prevIncomplete.path))) {
+              || (prevIncomplete && path.resolve(full) === path.resolve(prevIncomplete.path))
+              || (prevUnrestored && path.resolve(full) === path.resolve(prevUnrestored.path))) {
               await fsp.rm(full, { force: true });
             }
           }

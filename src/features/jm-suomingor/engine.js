@@ -33,6 +33,7 @@ export const APP_VERSION = '2.1.7';
 export const APP_TOKEN_SECRET = '185Hcomic3PAPP7R';
 export const APP_DATA_SECRET = '185Hcomic3PAPP7R';
 export const APP_TOKEN_SECRET_2 = '18comicAPPContent'; // /chapter_view_template 专用密钥
+export const DEFAULT_SCRAMBLE_ID = 220980; // JM 站点竖切分界线常量（全部 API 域名暂不可用时的安全兜底）
 
 export const IMAGE_DOMAINS = [
   'cdn-msp.jmapiproxy2.cc',
@@ -388,14 +389,15 @@ export function createClient(options = {}) {
   }
 
   /**
-   * 取该章节的 scramble_id（还原算法必需，必须每次现查，不能写死）。
-   * 接口用另一把密钥，且响应不是 JSON（HTML 片段）。失败返回 0（= 不还原）。
+   * 取该章节的 scramble_id（还原算法必需，优先现查）。
+   * 接口用另一把密钥，且响应不是 JSON（HTML 片段）。失败返回 0（由调用方决定是否兜底）。
    */
   async function fetchScrambleId(photoId) {
-    const ts = tsSeconds();
-    const q = `/chapter_view_template?id=${encodeURIComponent(photoId)}&mode=vertical&page=0`
-      + `&app_img_shunt=1&express=off&v=${ts}`;
-    for (const domain of DEFAULT_API_DOMAINS) {
+    const candidates = domainCandidates(domains).filter((domain) => !DEFAULT_WEB_DOMAINS.includes(domain));
+    for (const domain of candidates) {
+      const ts = tsSeconds();
+      const q = `/chapter_view_template?id=${encodeURIComponent(photoId)}&mode=vertical&page=0`
+        + `&app_img_shunt=1&express=off&v=${ts}`;
       const res = await httpGet(`https://${domain}${q}`, {
         headers: {
           'user-agent': UA_APP,
@@ -405,14 +407,14 @@ export function createClient(options = {}) {
           token: md5hex(`${ts}${APP_TOKEN_SECRET_2}`),
           tokenparam: `${ts},${APP_VERSION}`,
         },
-        retries: 0,
+        retries: 2,
         asText: true,
       });
       if (!res.ok) continue;
       const m = String(res.text).match(/var\s+scramble_id\s*=\s*(\d+)/);
       if (m) return Number(m[1]) || 0;
     }
-    warn(`拿不到 JM${photoId} 的 scramble_id（这个本子将不做竖切还原）`);
+    warn(`拿不到 JM${photoId} 的 scramble_id（候选域名均失败）`);
     return 0;
   }
 

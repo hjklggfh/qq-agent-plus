@@ -20,7 +20,7 @@
   "output": "D:\\...\\JM422444-本子名.pdf",
   "quality": 85,
   "max_dim": 2000,          // 0 = 不缩放
-  "chapters": [ { "name": "第1话", "pages": ["D:\\...\\00001.webp", ...] }, ... ]
+  "chapters": [ { "id": "422444", "name": "第1话", "pages": ["D:\\...\\00001.webp", ...] }, ... ]
 }
 
 输出协议（每行一个 JSON）：
@@ -181,7 +181,16 @@ def run_task(task):
             return im.convert("RGBA").convert("RGB")
         return im.convert("RGB")
 
-    all_pages = [(ch.get("name") or "", p) for ch in chapters for p in (ch.get("pages") or [])]
+    all_pages = [
+        (
+            ch.get("name") or "",
+            str(ch.get("photo_id") or ch.get("id") or album_id),
+            ch.get("scramble_id") if ch.get("scramble_id") is not None else scramble_id,
+            p,
+        )
+        for ch in chapters
+        for p in (ch.get("pages") or [])
+    ]
     total = len(all_pages)
     if total == 0:
         emit({"t": "result", "ok": False, "error": "没有可处理的图片（下载阶段就没有落盘）"})
@@ -199,7 +208,7 @@ def run_task(task):
     done = 0
 
     try:
-        for _chapter_name, path in all_pages:
+        for _chapter_name, page_photo_id, page_scramble_id, path in all_pages:
             done += 1
             jpeg_path = None
             try:
@@ -215,7 +224,7 @@ def run_task(task):
                     img.load()
                     timings["decodeMs"] += (time.perf_counter() - phase_start) * 1000
                     phase_start = time.perf_counter()
-                    prepared = _prepare(img, path, do_descramble, scramble_id, album_id,
+                    prepared = _prepare(img, path, do_descramble, page_scramble_id, page_photo_id,
                                         max_dim, to_rgb, timings=timings)
                     timings["prepareMs"] += (time.perf_counter() - phase_start) * 1000
                     try:
@@ -237,7 +246,7 @@ def run_task(task):
                 timings["pdfWriteMs"] += (time.perf_counter() - phase_start) * 1000
                 if max_output_bytes and pdf.file.tell() > max_output_bytes:
                     raise ValueError("PDF 超过文件大小上限，请缩小页码范围")
-                if do_descramble and segmentation_num(scramble_id, album_id, filename_stem(path)) > 0:
+                if do_descramble and segmentation_num(page_scramble_id, page_photo_id, filename_stem(path)) > 0:
                     restored += 1
                 ok_count += 1
             finally:
