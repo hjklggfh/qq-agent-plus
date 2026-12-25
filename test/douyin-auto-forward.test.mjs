@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { DouyinAutoForward, normalizeDouyinConfig } from '../src/features/douyin-auto-forward.js';
+import { DouyinAutoForward, normalizeDouyinConfig, splitGalleryBatches } from '../src/features/douyin-auto-forward.js';
+import { isAnimatedWebp, isAnimatedImageBuffer, convertVideoToGif } from '../src/features/douyin-live-gif.js';
 
 function makeFakeSender(overrides = {}) {
   const calls = [];
@@ -427,4 +428,178 @@ test('抖音默认优先下载720P清晰度，支持配置切换为1080P', async
   feature.handleMessage({ chatKey: 'group:1', text: 'https://www.douyin.com/video/77777777', messageId: 2 });
   await flushQueue(feature);
   assert.deepEqual(downloadedUrls, ['https://cdn.example.com/720.mp4', 'https://cdn.example.com/1080.mp4']);
+});
+
+test('抖音实况图文自动分辨动图与静图：实况图转GIF、静图直发、超长/缺ffmpeg优雅回退静图', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dy-live-'));
+  t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
+
+  const fakeGif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([1, 0, 1, 0, 0, 0, 0, 0x3b])]);
+  const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  const sender = makeFakeSender();
+  const convertedCalls = [];
+  const feature = new DouyinAutoForward({
+    dataDir: tmpDir,
+    sender,
+    getConfig: () => ({ douyin: { enabled: true, forwardGallery: true } }),
+    downloadCover: async (url) => ({ contentType: 'image/jpeg', buffer: Buffer.concat([fakeJpg, Buffer.from(url)]) }),
+    convertVideoToGif: async (inPath, outPath) => {
+      convertedCalls.push(path.basename(inPath));
+      await fs.writeFile(outPath, fakeGif);
+      return { ok: true, buffer: fakeGif, bytes: fakeGif.length, preset: 'standard' };
+    },
+    api: {
+      resolveDouyinLink: async () => ({ kind: 'note', awemeId: '7721399677421220721' }),
+      fetchDouyinInfo: async () => ({
+        ok: true,
+        kind: 'gallery',
+        awemeId: '7721399677421220721',
+        title: '流萤表情包混合测试',
+        author: '作者',
+        livePhotoCount: 2,
+        images: [
+          {
+            url: 'https://p3.douyinpic.com/live0.jpeg',
+            mirrors: ['https://p3.douyinpic.com/live0.jpeg'],
+            isLivePhoto: true,
+            livePhoto: {
+              livePhotoType: 1,
+              clipType: 5,
+              durationMs: 2800,
+              streams: [{ gear: 'normal_720_0', isHevc: false, bitRate: 600000, sizeBytes: 250000, resolution: 720, urls: ['https://v26.douyinvod.com/live0.mp4'] }]
+            }
+          },
+          {
+            url: 'https://p3.douyinpic.com/static1.jpeg',
+            mirrors: ['https://p3.douyinpic.com/static1.jpeg']
+          },
+          {
+            url: 'https://p3.douyinpic.com/long2.jpeg',
+            mirrors: ['https://p3.douyinpic.com/long2.jpeg'],
+            isLivePhoto: true,
+            livePhoto: {
+              livePhotoType: 1,
+              clipType: 5,
+              durationMs: 18000,
+              streams: [{ gear: 'normal_720_0', isHevc: false, bitRate: 600000, sizeBytes: 500000, resolution: 720, urls: ['https://v26.douyinvod.com/long2.mp4'] }]
+            }
+          }
+        ]
+      }),
+      downloadDouyinVideo: async (_urls, dest) => {
+        await fs.writeFile(dest, Buffer.from('mp4data'));
+        return { ok: true, bytes: 7 };
+      }
+    },
+    log: { info() {}, warn() {} }
+  });
+
+  feature.handleMessage({ chatKey: 'group:747206342', text: 'https://www.douyin.com/note/7721399677421220721', messageId: 1 });
+  await flushQueue(feature);
+
+  // 仅第 1 张（2.8s）触发转码；第 2 张是普通静图；第 3 张 18s 超阈值回退静图
+  assert.deepEqual(convertedCalls, ['live_0.mp4']);
+  assert.equal(sender.calls.length, 2);
+  assert.equal(sender.calls[0].type, 'text');
+  assert.match(sender.calls[0].messages[0], /图片：3 张（含 1 张动图）/);
+  assert.equal(sender.calls[1].type, 'forward');
+  const nodes = sender.calls[1].payload.nodes;
+  assert.equal(nodes.length, 3);
+  assert.equal(nodes[0].data.content[0].data.file, `base64://${fakeGif.toString('base64')}`);
+  assert.notEqual(nodes[1].data.content[0].data.file, `base64://${fakeGif.toString('base64')}`);
+  assert.notEqual(nodes[2].data.content[0].data.file, `base64://${fakeGif.toString('base64')}`);
+
+  // 验证 missingFfmpeg 只尝试一次、后续实况图直接跳过转码并回退静图，且文案不标动图
+  const senderNoFf = makeFakeSender();
+  let ffAttempts = 0;
+  const featureNoFf = new DouyinAutoForward({
+    dataDir: tmpDir,
+    sender: senderNoFf,
+    getConfig: () => ({ douyin: { enabled: true, forwardGallery: true } }),
+    downloadCover: async (url) => ({ contentType: 'image/jpeg', buffer: Buffer.concat([fakeJpg, Buffer.from(url)]) }),
+    convertVideoToGif: async () => {
+      ffAttempts += 1;
+      return { ok: false, missingFfmpeg: true, error: '系统未安装 ffmpeg' };
+    },
+    api: {
+      resolveDouyinLink: async () => ({ kind: 'note', awemeId: '88888888' }),
+      fetchDouyinInfo: async () => ({
+        ok: true,
+        kind: 'gallery',
+        awemeId: '88888888',
+        title: '无ffmpeg回退测试',
+        author: '作者',
+        livePhotoCount: 2,
+        images: [0, 1].map(i => ({
+          url: `https://p3.douyinpic.com/f${i}.jpeg`,
+          mirrors: [`https://p3.douyinpic.com/f${i}.jpeg`],
+          isLivePhoto: true,
+          livePhoto: {
+            livePhotoType: 1,
+            durationMs: 2500,
+            streams: [{ gear: 'default', isHevc: false, bitRate: 1, sizeBytes: 100, urls: [`https://v26.douyinvod.com/f${i}.mp4`] }]
+          }
+        }))
+      }),
+      downloadDouyinVideo: async (_urls, dest) => {
+        await fs.writeFile(dest, Buffer.from('mp4'));
+        return { ok: true, bytes: 3 };
+      }
+    },
+    log: { info() {}, warn() {} }
+  });
+
+  featureNoFf.handleMessage({ chatKey: 'group:747206342', text: 'https://www.douyin.com/note/88888888', messageId: 2 });
+  await flushQueue(featureNoFf);
+  assert.equal(ffAttempts, 1);
+  assert.equal(senderNoFf.calls.length, 2);
+  assert.doesNotMatch(senderNoFf.calls[0].messages[0], /含 .* 张动图/);
+  assert.equal(senderNoFf.calls[1].payload.nodes.length, 2);
+});
+
+test('大体积 GIF 按字节上限自动拆分合并转发批次，以及 WebP/GIF 动图探测与体积降档', async (t) => {
+  // 1. splitGalleryBatches 按 8MiB 上限把 3 张 3.5MiB GIF 拆成 [2, 1]
+  const bigItems = [1, 2, 3].map(() => ({ buffer: Buffer.alloc(3.5 * 1024 * 1024) }));
+  const batches = splitGalleryBatches(bigItems, 10, 8 * 1024 * 1024);
+  assert.deepEqual(batches.map(b => b.length), [2, 1]);
+
+  // 2. WebP 静图 vs 动图探测
+  const staticWebp = Buffer.concat([
+    Buffer.from('RIFF'), Buffer.from([20, 0, 0, 0]), Buffer.from('WEBP'),
+    Buffer.from('VP8 '), Buffer.from([8, 0, 0, 0]), Buffer.alloc(8)
+  ]);
+  const animWebp = Buffer.concat([
+    Buffer.from('RIFF'), Buffer.from([26, 0, 0, 0]), Buffer.from('WEBP'),
+    Buffer.from('VP8X'), Buffer.from([10, 0, 0, 0]), Buffer.from([0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  ]);
+  assert.equal(isAnimatedWebp(staticWebp), false);
+  assert.equal(isAnimatedWebp(animWebp), true);
+  assert.equal(isAnimatedImageBuffer(staticWebp, 'image/webp'), false);
+  assert.equal(isAnimatedImageBuffer(animWebp, 'image/webp'), true);
+  assert.equal(isAnimatedImageBuffer(Buffer.from('GIF89a\x01\x00'), 'image/gif'), true);
+
+  // 3. convertVideoToGif 首档超限时自动降到第二档
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dy-gif-conv-'));
+  t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
+  const inMp4 = path.join(tmpDir, 'in.mp4');
+  const outGif = path.join(tmpDir, 'out.gif');
+  await fs.writeFile(inMp4, Buffer.from('dummy'));
+
+  let pass = 0;
+  const res = await convertVideoToGif(inMp4, outGif, {
+    maxGifBytes: 100 * 1024,
+    execFileImpl: async (_bin, args) => {
+      pass += 1;
+      const dest = args[args.length - 1];
+      const payload = pass === 1
+        ? Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(150 * 1024)])
+        : Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(40 * 1024)]);
+      await fs.writeFile(dest, payload);
+    }
+  });
+  assert.equal(pass, 2);
+  assert.equal(res.ok, true);
+  assert.equal(res.preset, 'compact');
+  assert.ok(res.bytes <= 100 * 1024);
 });

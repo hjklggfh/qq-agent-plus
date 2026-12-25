@@ -25,9 +25,42 @@ import {
   createSeenTracker,
   chmodBestEffort,
   pruneMediaJobs,
-  removeMediaJobLater,
-  splitImageBatches
+  removeMediaJobLater
 } from './media-forward-common.js';
+import {
+  DEFAULT_LIVE_PHOTO_MAX_DURATION_MS,
+  DEFAULT_LIVE_PHOTO_MAX_VIDEO_BYTES,
+  DEFAULT_LIVE_PHOTO_MAX_GIF_BYTES,
+  DEFAULT_FFMPEG_TIMEOUT_MS,
+  isLikelyGifUrl,
+  isAnimatedImageBuffer,
+  convertVideoToGif
+} from './douyin-live-gif.js';
+
+const MAX_FORWARD_BATCH_IMAGES = 10;
+const MAX_FORWARD_BATCH_BYTES = 10 * 1024 * 1024;
+
+export function splitGalleryBatches(items, maxCount = MAX_FORWARD_BATCH_IMAGES, maxBatchBytes = MAX_FORWARD_BATCH_BYTES) {
+  const list = Array.isArray(items) ? items : [];
+  const countLimit = Math.max(1, Math.round(Number(maxCount) || MAX_FORWARD_BATCH_IMAGES));
+  const byteLimit = Math.max(256 * 1024, Number(maxBatchBytes) || MAX_FORWARD_BATCH_BYTES);
+  const batches = [];
+  let current = [];
+  let currentBytes = 0;
+
+  for (const item of list) {
+    const itemBytes = Buffer.isBuffer(item?.buffer) ? item.buffer.length : 0;
+    if (current.length > 0 && (current.length >= countLimit || currentBytes + itemBytes > byteLimit)) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += itemBytes;
+  }
+  if (current.length) batches.push(current);
+  return batches;
+}
 
 const DOUYIN_REFERER = 'https://www.douyin.com/';
 const DOUYIN_TRACKING_PARAMS = new Set([
@@ -94,6 +127,14 @@ export class DouyinAutoForward {
     this.selfId = typeof options.selfId === 'function' ? options.selfId : () => String(options.selfId || '10000');
     this.log = options.log || console;
     this.downloadCover = typeof options.downloadCover === 'function' ? options.downloadCover : safeFetchPublicBinary;
+    this.convertVideoToGif = typeof options.convertVideoToGif === 'function' ? options.convertVideoToGif : convertVideoToGif;
+    this.livePhotoOptions = {
+      maxDurationMs: Math.max(1000, Number(options.livePhotoMaxDurationMs) || DEFAULT_LIVE_PHOTO_MAX_DURATION_MS),
+      maxVideoBytes: Math.max(256 * 1024, Number(options.livePhotoMaxVideoBytes) || DEFAULT_LIVE_PHOTO_MAX_VIDEO_BYTES),
+      maxGifBytes: Math.max(128 * 1024, Number(options.livePhotoMaxGifBytes) || DEFAULT_LIVE_PHOTO_MAX_GIF_BYTES),
+      ffmpegTimeoutMs: Math.max(3000, Number(options.ffmpegTimeoutMs) || DEFAULT_FFMPEG_TIMEOUT_MS),
+      ffmpegPath: options.ffmpegPath || 'ffmpeg'
+    };
     this.api = {
       resolveDouyinLink,
       fetchDouyinInfo,
@@ -270,6 +311,79 @@ export class DouyinAutoForward {
     task.previewSent = true;
   }
 
+  async fetchLivePhotoAsGif(entry, jobDir, index, cfg, state) {
+    if (state?.ffmpegUnavailable) return null;
+    const live = entry?.livePhoto;
+    if (!entry?.isLivePhoto || !Array.isArray(live?.streams) || !live.streams.length) return null;
+
+    const { maxDurationMs, maxVideoBytes, maxGifBytes, ffmpegTimeoutMs, ffmpegPath } = this.livePhotoOptions;
+    if (live.durationMs > 0 && live.durationMs > maxDurationMs) {
+      this.log.info?.(
+        `[douyin] 第 ${index + 1} 张实况图时长 ${(live.durationMs / 1000).toFixed(1)}s 超过动图阈值，保留静态图`
+      );
+      return null;
+    }
+
+    const picked = pickVideoStreamCandidates(live.streams, maxVideoBytes, { preferredQuality: '720p' });
+    if (!picked.ok || !picked.candidates?.length) {
+      this.log.info?.(`[douyin] 第 ${index + 1} 张实况图视频流不可用或超限，回退静态图：${picked.error || '无可用流'}`);
+      return null;
+    }
+
+    const mp4Path = path.join(jobDir, `live_${index}.mp4`);
+    const gifPath = path.join(jobDir, `live_${index}.gif`);
+    try {
+      let downloaded = false;
+      let lastError = '下载失败';
+      for (const stream of picked.candidates) {
+        const dl = await this.api.downloadDouyinVideo(stream.urls, mp4Path, {
+          maxBytes: maxVideoBytes,
+          referer: DOUYIN_REFERER,
+          timeoutMs: Math.min(30_000, cfg.timeoutMs)
+        });
+        if (dl?.ok) {
+          downloaded = true;
+          break;
+        }
+        lastError = dl?.error || lastError;
+        await fs.promises.rm(mp4Path, { force: true }).catch(() => {});
+      }
+      if (!downloaded) {
+        this.log.warn?.(`[douyin] 第 ${index + 1} 张实况图视频下载失败，回退静态图：${lastError}`);
+        return null;
+      }
+
+      const converted = await this.convertVideoToGif(mp4Path, gifPath, {
+        ffmpegPath,
+        maxGifBytes,
+        maxSeconds: maxDurationMs / 1000,
+        timeoutMs: Math.min(ffmpegTimeoutMs, cfg.timeoutMs)
+      });
+      if (!converted?.ok || !Buffer.isBuffer(converted.buffer) || !converted.buffer.length) {
+        if (converted?.missingFfmpeg && state) {
+          state.ffmpegUnavailable = true;
+          this.log.warn?.('[douyin] 未检测到 ffmpeg，实况图回退为静态图发送');
+        } else {
+          this.log.warn?.(`[douyin] 第 ${index + 1} 张实况图转 GIF 失败，回退静态图：${converted?.error || '未知错误'}`);
+        }
+        return null;
+      }
+
+      return {
+        contentType: 'image/gif',
+        buffer: converted.buffer,
+        isAnimated: true,
+        convertedFromLivePhoto: true
+      };
+    } catch (error) {
+      this.log.warn?.(`[douyin] 第 ${index + 1} 张实况图处理异常，回退静态图：${error?.message ?? error}`);
+      return null;
+    } finally {
+      await fs.promises.rm(mp4Path, { force: true }).catch(() => {});
+      await fs.promises.rm(gifPath, { force: true }).catch(() => {});
+    }
+  }
+
   async processGallery(task, info, pageUrl, runId, cfg) {
     if (!cfg.forwardGallery) {
       this.log.info?.(`[douyin] 已关闭图文转发，跳过：${info.awemeId}`);
@@ -277,21 +391,64 @@ export class DouyinAutoForward {
     }
     const total = info.images.length;
     const selected = info.images.slice(0, cfg.maxGalleryImages);
+    const hasLivePhoto = selected.some(entry => entry?.isLivePhoto && Array.isArray(entry?.livePhoto?.streams) && entry.livePhoto.streams.length > 0);
     const buffers = [];
-    for (const entry of selected) {
-      try {
-        const fetched = await this.downloadImageWithMirrors(entry, cfg.timeoutMs, 15 * 1024 * 1024);
-        buffers.push(fetched);
-      } catch (error) {
-        this.log.warn?.(`[douyin] 图文单张图片下载失败，已跳过：${error?.message ?? error}`);
+    let liveJobDir = '';
+    const liveState = { ffmpegUnavailable: false };
+
+    try {
+      if (hasLivePhoto) {
+        const dir = cfg.mediaDir || this.tempRoot;
+        await fs.promises.mkdir(dir, { recursive: true });
+        liveJobDir = await fs.promises.mkdtemp(path.join(dir, 'live-'));
+      }
+
+      for (let idx = 0; idx < selected.length; idx += 1) {
+        const entry = selected[idx];
+        let fetched = null;
+
+        // 1. 若图片地址本身就是显式 GIF，优先直接下载，避免无谓转码
+        if (entry?.url && isLikelyGifUrl(entry.url)) {
+          try {
+            const direct = await this.downloadImageWithMirrors(entry, cfg.timeoutMs, 15 * 1024 * 1024);
+            if (isAnimatedImageBuffer(direct.buffer, direct.contentType)) {
+              fetched = { ...direct, isAnimated: true };
+            }
+          } catch {
+            // 直下失败后交由下方实况图或常规镜像兜底
+          }
+        }
+
+        // 2. 抖音实况图：自动下载短 MP4 并转码为循环 GIF
+        if (!fetched && entry?.isLivePhoto && liveJobDir) {
+          fetched = await this.fetchLivePhotoAsGif(entry, liveJobDir, idx, cfg, liveState);
+        }
+
+        // 3. 普通静图或实况转码回退
+        if (!fetched) {
+          try {
+            const img = await this.downloadImageWithMirrors(entry, cfg.timeoutMs, 15 * 1024 * 1024);
+            fetched = { ...img, isAnimated: isAnimatedImageBuffer(img.buffer, img.contentType) };
+          } catch (error) {
+            this.log.warn?.(`[douyin] 图文单张图片下载失败，已跳过：${error?.message ?? error}`);
+          }
+        }
+
+        if (fetched) buffers.push(fetched);
+      }
+    } finally {
+      if (liveJobDir) {
+        await fs.promises.rm(liveJobDir, { recursive: true, force: true }).catch(() => {});
       }
     }
+
     if (!buffers.length) {
       await this.reportFailure(task.chatKey, `${douyinShareCaption(info, { link: pageUrl })}\n图文图片下载失败，未发送。`);
       return;
     }
 
-    const baseText = douyinDetailCaption(info, { link: pageUrl });
+    const animatedCount = buffers.filter(item => item.isAnimated).length;
+    const baseText = douyinDetailCaption({ ...info, livePhotoCount: animatedCount }, { link: pageUrl });
     const detailText = total > selected.length
       ? `${baseText}\n（共 ${total} 张，当前配置仅转发前 ${selected.length} 张）`
       : baseText;
@@ -310,7 +467,9 @@ export class DouyinAutoForward {
       );
       task.previewSent = true;
       task.mediaSent = true;
-      this.log.info?.(`[douyin] 已转发图文《${title}》（单图，${(only.buffer.length / 1024).toFixed(0)} KB）`);
+      this.log.info?.(
+        `[douyin] 已转发图文《${title}》（${only.isAnimated ? '单张动图' : '单图'}，${(only.buffer.length / 1024).toFixed(0)} KB）`
+      );
       return;
     }
 
@@ -319,7 +478,7 @@ export class DouyinAutoForward {
     if (captionResult?.failed?.length) throw new Error('抖音图文详情未全部送出');
     task.previewSent = true;
 
-    const batches = splitImageBatches(buffers, 10);
+    const batches = splitGalleryBatches(buffers, MAX_FORWARD_BATCH_IMAGES, MAX_FORWARD_BATCH_BYTES);
     task.mediaAttempted = true;
     for (let b = 0; b < batches.length; b += 1) {
       const batch = batches[b];
@@ -354,7 +513,8 @@ export class DouyinAutoForward {
       }
     }
     task.mediaSent = true;
-    this.log.info?.(`[douyin] 已转发图文《${title}》（${buffers.length}/${total} 张）`);
+    const animTag = animatedCount > 0 ? `，含 ${animatedCount} 张动图` : '';
+    this.log.info?.(`[douyin] 已转发图文《${title}》（${buffers.length}/${total} 张${animTag}）`);
   }
 
   async process(task) {

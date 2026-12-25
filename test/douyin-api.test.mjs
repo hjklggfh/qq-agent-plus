@@ -355,3 +355,66 @@ test('抖音首选画质归一化、分辨率识别及档位优先与缺失回�
   const fallbackUp = pickVideoStreamCandidates(only1080, 50 * 1024 * 1024, { preferredQuality: '720p' });
   assert.equal(fallbackUp.candidates[0].gear, 'normal_1080_0');
 });
+
+test('抖音实况图文自动识别 live_photo 视频流，原生 GIF 优先排序且文案标明动图数量', () => {
+  const parsed = parseAwemeDetail({
+    aweme_id: '7721399677421220721',
+    desc: '流萤表情包实况测试',
+    author: { nickname: '表情包作者' },
+    images: [
+      {
+        clip_type: 5,
+        live_photo_type: 1,
+        width: 1080,
+        height: 1080,
+        url_list: ['https://p3.douyinpic.com/1.webp', 'https://p3.douyinpic.com/1.jpeg'],
+        video: {
+          duration: 2867,
+          width: 720,
+          height: 720,
+          play_addr: {
+            data_size: 249170,
+            url_list: ['https://v26.douyinvod.com/live1.mp4']
+          },
+          bit_rate: [
+            {
+              gear_name: 'normal_720_0',
+              is_h265: 0,
+              bit_rate: 664453,
+              play_addr: {
+                data_size: 249170,
+                width: 720,
+                height: 720,
+                url_list: ['https://v26.douyinvod.com/live1_720.mp4']
+              }
+            }
+          ]
+        }
+      },
+      {
+        url_list: ['https://p3.douyinpic.com/2.jpeg', 'https://p3.douyinpic.com/2.gif', 'https://p3.douyinpic.com/2.webp']
+      },
+      {
+        url_list: ['https://p3.douyinpic.com/3.webp', 'https://p3.douyinpic.com/3.jpeg']
+      }
+    ]
+  });
+
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.kind, 'gallery');
+  assert.equal(parsed.images.length, 3);
+  assert.equal(parsed.livePhotoCount, 1);
+
+  assert.equal(parsed.images[0].isLivePhoto, true);
+  assert.equal(parsed.images[0].livePhoto.durationMs, 2867);
+  assert.equal(parsed.images[0].livePhoto.streams[0].urls[0], 'https://v26.douyinvod.com/live1_720.mp4');
+
+  assert.equal(parsed.images[1].isLivePhoto, undefined);
+  assert.equal(parsed.images[1].url, 'https://p3.douyinpic.com/2.gif');
+
+  assert.equal(parsed.images[2].isLivePhoto, undefined);
+  assert.equal(parsed.images[2].url, 'https://p3.douyinpic.com/3.jpeg');
+
+  const caption = douyinDetailCaption(parsed);
+  assert.match(caption, /图片：3 张（含 1 张动图）/);
+});

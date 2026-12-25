@@ -296,18 +296,57 @@ function normalizePlayUrl(rawUrl) {
 
 function rankImageUrl(rawUrl) {
   const lower = String(rawUrl || '').toLowerCase();
-  if (/\.(?:jpe?g|png)(?:[?#]|$)/.test(lower) || /format=(?:jpeg|jpg|png)/.test(lower)) return 0;
-  if (/\.webp(?:[?#]|$)/.test(lower) || /format=webp/.test(lower)) return 1;
-  return 2;
+  if (/\.gif(?:[?#]|$)/.test(lower) || /format=gif(?:&|$)/.test(lower)) return 0;
+  if (/\.(?:jpe?g|png)(?:[?#]|$)/.test(lower) || /format=(?:jpeg|jpg|png)(?:&|$)/.test(lower)) return 1;
+  if (/\.webp(?:[?#]|$)/.test(lower) || /format=webp(?:&|$)/.test(lower)) return 2;
+  return 3;
+}
+
+function extractLivePhotoInfo(img) {
+  if (!img || typeof img !== 'object' || !img.video || typeof img.video !== 'object') return null;
+  const streams = selectVideoStreams(img.video);
+  if (!streams.length) return null;
+  const rawDurationMs = Number(img.video.duration) || 0;
+  const durationMs = rawDurationMs > 0 ? rawDurationMs : 0;
+  const width = Number(img.video.width || img.width) || 0;
+  const height = Number(img.video.height || img.height) || 0;
+  const livePhotoType = Number(img.live_photo_type) || 0;
+  const clipType = Number(img.clip_type) || 0;
+  // 明确标为实况图（live_photo_type / clip_type=5）或具备有效视频宽高（排除纯音频占位）
+  const looksLikeLivePhoto = livePhotoType > 0 || clipType === 5 || (width > 0 && height > 0);
+  if (!looksLikeLivePhoto) return null;
+  return {
+    livePhotoType,
+    clipType,
+    durationMs,
+    width,
+    height,
+    streams
+  };
 }
 
 function extractImageMirrors(img) {
   const candidates = (Array.isArray(img?.url_list) ? img.url_list : [])
     .map(u => String(u || '').trim())
     .filter(u => /^https?:\/\//i.test(u));
-  if (!candidates.length) return null;
-  const sorted = [...new Set(candidates)].sort((a, b) => rankImageUrl(a) - rankImageUrl(b));
-  return { url: sorted[0], mirrors: sorted };
+  const fallbackCover = candidates.length
+    ? []
+    : [
+        ...(Array.isArray(img?.video?.origin_cover?.url_list) ? img.video.origin_cover.url_list : []),
+        ...(Array.isArray(img?.video?.cover?.url_list) ? img.video.cover.url_list : [])
+      ]
+        .map(u => String(u || '').trim())
+        .filter(u => /^https?:\/\//i.test(u));
+  const merged = candidates.length ? candidates : fallbackCover;
+  const sorted = [...new Set(merged)].sort((a, b) => rankImageUrl(a) - rankImageUrl(b));
+  const livePhoto = extractLivePhotoInfo(img);
+  if (!sorted.length && !livePhoto) return null;
+  const entry = { url: sorted[0] || '', mirrors: sorted };
+  if (livePhoto) {
+    entry.isLivePhoto = true;
+    entry.livePhoto = livePhoto;
+  }
+  return entry;
 }
 
 export function normalizeDouyinQuality(value) {
@@ -470,6 +509,7 @@ export function parseAwemeDetail(detail, fallbackId = '', source = 'detail-api')
     const cover = images[0].url
       || firstValidImageUrl(detail.video?.origin_cover)
       || firstValidImageUrl(detail.video?.cover);
+    const livePhotoCount = images.filter(img => img.isLivePhoto).length;
     return {
       ok: true,
       kind: 'gallery',
@@ -479,6 +519,7 @@ export function parseAwemeDetail(detail, fallbackId = '', source = 'detail-api')
       duration: 0,
       cover,
       images,
+      livePhotoCount,
       streams: [],
       stats,
       createTime,
@@ -844,8 +885,12 @@ export function douyinDetailCaption(info, { link = '' } = {}) {
   const url = link || (info?.awemeId
     ? `https://www.douyin.com/${isGallery ? 'note' : 'video'}/${info.awemeId}`
     : '');
+  const totalImages = info?.images?.length || 0;
+  const livePhotoCount = Number.isFinite(Number(info?.livePhotoCount))
+    ? Math.max(0, Math.round(Number(info.livePhotoCount)))
+    : (Array.isArray(info?.images) ? info.images.filter(img => img?.isLivePhoto).length : 0);
   const metaLine = isGallery
-    ? `图片：${info?.images?.length || 0} 张`
+    ? (livePhotoCount > 0 ? `图片：${totalImages} 张（含 ${livePhotoCount} 张动图）` : `图片：${totalImages} 张`)
     : `时长：${formatDouyinDuration(info?.duration)}`;
   return [
     `抖音｜${title}`,
