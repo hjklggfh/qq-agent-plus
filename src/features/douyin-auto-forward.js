@@ -38,7 +38,7 @@ import {
 } from './douyin-live-gif.js';
 
 const MAX_FORWARD_BATCH_IMAGES = 10;
-const MAX_FORWARD_BATCH_BYTES = 10 * 1024 * 1024;
+const MAX_FORWARD_BATCH_BYTES = 16 * 1024 * 1024;
 
 export function splitGalleryBatches(items, maxCount = MAX_FORWARD_BATCH_IMAGES, maxBatchBytes = MAX_FORWARD_BATCH_BYTES) {
   const list = Array.isArray(items) ? items : [];

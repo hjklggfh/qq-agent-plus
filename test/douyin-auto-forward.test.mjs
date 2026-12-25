@@ -587,10 +587,13 @@ test('大体积 GIF 按字节上限自动拆分合并转发批次，以及 WebP/
   await fs.writeFile(inMp4, Buffer.from('dummy'));
 
   let pass = 0;
+  const seenFilters = [];
   const res = await convertVideoToGif(inMp4, outGif, {
     maxGifBytes: 100 * 1024,
     execFileImpl: async (_bin, args) => {
       pass += 1;
+      const vfIdx = args.indexOf('-vf');
+      if (vfIdx >= 0) seenFilters.push(args[vfIdx + 1]);
       const dest = args[args.length - 1];
       const payload = pass === 1
         ? Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(150 * 1024)])
@@ -600,6 +603,10 @@ test('大体积 GIF 按字节上限自动拆分合并转发批次，以及 WebP/
   });
   assert.equal(pass, 2);
   assert.equal(res.ok, true);
-  assert.equal(res.preset, 'compact');
+  assert.equal(res.preset, 'balanced');
+  assert.match(seenFilters[0], /fps=25,scale=400:400/);
+  assert.match(seenFilters[0], /max_colors=256/);
+  assert.match(seenFilters[0], /bayer_scale=5/);
+  assert.match(seenFilters[1], /fps=20,scale=360:360/);
   assert.ok(res.bytes <= 100 * 1024);
 });

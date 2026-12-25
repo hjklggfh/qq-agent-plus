@@ -7,12 +7,13 @@ const execFileAsync = promisify(execFile);
 
 export const DEFAULT_LIVE_PHOTO_MAX_DURATION_MS = 10_000;
 export const DEFAULT_LIVE_PHOTO_MAX_VIDEO_BYTES = 8 * 1024 * 1024;
-export const DEFAULT_LIVE_PHOTO_MAX_GIF_BYTES = 3 * 1024 * 1024;
-export const DEFAULT_FFMPEG_TIMEOUT_MS = 15_000;
+export const DEFAULT_LIVE_PHOTO_MAX_GIF_BYTES = Math.round(5.5 * 1024 * 1024);
+export const DEFAULT_FFMPEG_TIMEOUT_MS = 25_000;
 
 export const DEFAULT_GIF_PRESETS = Object.freeze([
-  Object.freeze({ name: 'standard', maxDim: 360, fps: 12, maxColors: 128 }),
-  Object.freeze({ name: 'compact', maxDim: 280, fps: 10, maxColors: 96 })
+  Object.freeze({ name: 'smooth', maxDim: 400, fps: 25, maxColors: 256, bayerScale: 5 }),
+  Object.freeze({ name: 'balanced', maxDim: 360, fps: 20, maxColors: 256, bayerScale: 5 }),
+  Object.freeze({ name: 'compact', maxDim: 300, fps: 16, maxColors: 128, bayerScale: 4 })
 ]);
 
 export function isLikelyGifUrl(rawUrl) {
@@ -60,15 +61,16 @@ export function isAnimatedImageBuffer(buffer, contentType = '') {
 }
 
 function buildGifFilter(preset) {
-  const fps = Math.max(4, Math.min(24, Math.round(Number(preset?.fps) || 12)));
-  const maxDim = Math.max(120, Math.min(720, Math.round(Number(preset?.maxDim) || 480)));
-  const maxColors = Math.max(32, Math.min(256, Math.round(Number(preset?.maxColors) || 128)));
+  const fps = Math.max(4, Math.min(30, Math.round(Number(preset?.fps) || 25)));
+  const maxDim = Math.max(120, Math.min(720, Math.round(Number(preset?.maxDim) || 400)));
+  const maxColors = Math.max(32, Math.min(256, Math.round(Number(preset?.maxColors) || 256)));
+  const bayerScale = Math.max(0, Math.min(5, Math.round(Number(preset?.bayerScale ?? 5))));
   return (
     `fps=${fps},`
     + `scale=${maxDim}:${maxDim}:force_original_aspect_ratio=decrease:flags=lanczos,`
     + `split[s0][s1];`
     + `[s0]palettegen=max_colors=${maxColors}:stats_mode=diff[p];`
-    + `[s1][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`
+    + `[s1][p]paletteuse=dither=bayer:bayer_scale=${bayerScale}:diff_mode=rectangle`
   );
 }
 
